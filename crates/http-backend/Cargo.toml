@@ -8,6 +8,7 @@ description = "Client component for outbound http requests"
 
 [dependencies]
 reactor = { path = "../reactor" }
+bytes = "1.11.1"
 http = {workspace = true}
 anyhow = {workspace = true}
 tracing = {workspace = true}

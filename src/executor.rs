@@ -3,7 +3,6 @@ use http::{Request, Response};
 use http_body_util::BodyExt;
 use http_service::HyperOutgoingBody;
 use http_service::executor::{HttpExecutor, HttpExecutorImpl, WasiHttpExecutorImpl};
-use hyper::body::Body;
 use hyper_tls::HttpsConnector;
 use hyper_util::client::legacy::connect::HttpConnector;
 use runtime::util::stats::StatsVisitor;
@@ -22,8 +21,7 @@ impl HttpExecutor for RunExecutor {
         stats: Arc<dyn StatsVisitor>,
     ) -> anyhow::Result<Response<HyperOutgoingBody>>
     where
-        B: BodyExt + Send,
-        <B as Body>::Data: Send,
+        B: BodyExt<Data = hyper::body::Bytes> + Send + 'static,
     {
         match self {
             RunExecutor::Http(executor) => executor.execute(req, stats).await,

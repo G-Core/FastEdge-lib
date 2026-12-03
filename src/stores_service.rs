@@ -10,7 +10,8 @@
 //! request carry `"trace": {"requestId": <traceparent>, "app": "http"}`.
 
 use base64::Engine;
-use http_body_util::{BodyExt, Full};
+use http_backend::collect_limited_body;
+use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use serde_json::Value;
@@ -94,7 +95,10 @@ impl StoresService {
         let bytes = tokio::time::timeout(TIMEOUT, async {
             let response = self.client.request(request).await.ok()?;
             let status = response.status();
-            let bytes = response.into_body().collect().await.ok()?.to_bytes();
+            let bytes = collect_limited_body(response.into_body())
+                .await
+                .ok()?
+                .to_bytes();
             // The service answers operation errors with a JSON body; anything else is transport.
             (status.is_success() || status.is_client_error()).then_some(bytes)
         })

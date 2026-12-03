@@ -301,8 +301,7 @@ where
         request: hyper::Request<B>,
     ) -> Result<hyper::Response<HyperOutgoingBody>>
     where
-        B: BodyExt + Send,
-        <B as Body>::Data: Send,
+        B: BodyExt<Data = Bytes> + Send + 'static,
     {
         let traceparent = remote_traceparent(&request);
         let mut log = AccessLog::new(traceparent.to_string(), RequestKind::Http);
@@ -339,8 +338,7 @@ where
         log: &mut AccessLog,
     ) -> Result<hyper::Response<HyperOutgoingBody>>
     where
-        B: BodyExt + Send,
-        <B as Body>::Data: Send,
+        B: BodyExt<Data = Bytes> + Send + 'static,
     {
         request
             .headers_mut()
@@ -554,7 +552,19 @@ fn map_err(error: Error) -> (u16, AppResult, HyperOutgoingBody, u16) {
     // `OutOfMemory` wraps the underlying wasmtime error as its source, so it
     // sits above `root_cause`; scan the whole chain for it.
     let is_oom = error.chain().any(|e| e.is::<runtime::store::OutOfMemory>());
-    let (status_code, fail_reason, msg, internal_code) = if is_oom {
+    let (status_code, fail_reason, msg, internal_code) = if error
+        .chain()
+        .any(|cause| cause.is::<executor::RequestBodyTooLarge>())
+    {
+        (
+            StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
+            AppResult::OTHER,
+            Full::new(Bytes::from("fastedge: Request body exceeds 1 MiB"))
+                .map_err(|never| match never {})
+                .boxed_unsync(),
+            0,
+        )
+    } else if is_oom {
         (
             FASTEDGE_OUT_OF_MEMORY,
             AppResult::OOM,
@@ -821,11 +831,20 @@ mod tests {
     use crate::app_name_from_request;
     use bytes::Bytes;
     use claims::{assert_err, assert_ok};
+    use http::StatusCode;
     use http_backend::SERVER_NAME_HEADER;
     use http_body_util::{BodyExt, Empty};
 
     fn empty_body_request() -> http::request::Builder {
         http::Request::builder().method("GET")
+    }
+
+    #[test]
+    fn oversized_request_body_maps_to_payload_too_large() {
+        let (status, _, _, internal_code) =
+            super::map_err(anyhow::Error::new(crate::executor::RequestBodyTooLarge));
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE.as_u16());
+        assert_eq!(internal_code, 0);
     }
 
     // ── Stats exclusion by User-Agent ─────────────────────────────────────

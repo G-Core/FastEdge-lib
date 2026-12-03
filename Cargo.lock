@@ -1553,6 +1553,7 @@ name = "http-backend"
 version = "0.23.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "claims",
  "http",
  "http-body-util",
