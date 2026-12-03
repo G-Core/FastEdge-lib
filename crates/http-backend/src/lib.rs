@@ -733,6 +733,14 @@ fn extract_host(addr: &str) -> &str {
 }
 
 pub fn is_public_host(host: &str) -> bool {
+    // A `%` in a host is only ever an IPv6 zone identifier (RFC 6874,
+    // `[fe80::1%25eth0]`, which `http::Uri` accepts): registered names cannot
+    // carry percent-encoding here. A scoped literal does not parse as `IpAddr`,
+    // so it would otherwise fall through to the hostname checks and pass as
+    // public while naming a link-local or loopback address.
+    if host.contains('%') {
+        return false;
+    }
     // A bare IPv6 literal (`::1`) has no brackets for `extract_host` to strip,
     // and its last segment would otherwise be taken for a port.
     if let Ok(ip) = host.parse::<IpAddr>() {
@@ -792,9 +800,17 @@ fn is_private_hostname(host: &str) -> bool {
 /// Returns `true` if the given `target_host` resolves to the same authority as
 /// the backend resource URI. This is used to prevent guest modules from making
 /// direct outbound requests to the internal backend, bypassing FastEdge routing.
+///
+/// Both sides are canonicalized the way a resolver sees them: case-folded and
+/// without trailing root-label dots, so `be.server.` or `BE.server.:443` still
+/// match `be.server`.
 pub fn is_backend_host(target_host: &str, backend_uri: &str) -> bool {
-    let target = extract_host(target_host).to_lowercase();
-    target == backend_uri
+    let backend = canonical_host(backend_uri);
+    !backend.is_empty() && canonical_host(extract_host(target_host)) == backend
+}
+
+fn canonical_host(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
 }
 
 fn is_private_ip(ip: &IpAddr) -> bool {
@@ -1466,6 +1482,36 @@ mod tests {
     }
 
     #[test]
+    fn test_is_public_host_rejects_scoped_ipv6() {
+        // RFC 6874 zone identifiers, as `http::Uri` hands them over.
+        assert!(!is_public_host("[fe80::1%25eth0]"));
+        assert!(!is_public_host("[fe80::1%251]:80"));
+        assert!(!is_public_host("[::1%25lo]"));
+        // Unencoded zone, and without brackets (a guest-set `Host` header).
+        assert!(!is_public_host("[fe80::1%eth0]"));
+        assert!(!is_public_host("fe80::1%eth0"));
+        // Even on an otherwise public address: a zone has no meaning off-link.
+        assert!(!is_public_host("[2001:4860:4860::8888%25eth0]"));
+    }
+
+    #[test]
+    fn test_scoped_ipv6_uri_is_rejected() {
+        for uri in [
+            "http://[fe80::1%25eth0]/internal",
+            "http://[fe80::1%251]:80/internal",
+            "http://[::1%25lo]/",
+        ] {
+            let uri: http::Uri = uri.parse().expect("http accepts scoped IPv6");
+            let authority = uri.authority().unwrap();
+            let host = match authority.port() {
+                Some(port) => format!("{}:{}", authority.host(), port),
+                None => authority.host().to_string(),
+            };
+            assert!(!is_public_host(&host), "{host} must not be public");
+        }
+    }
+
+    #[test]
     fn test_is_public_host_public_ipv6() {
         // Public IPv6 addresses
         assert!(is_public_host("[2001:4860:4860::8888]"));
@@ -1829,6 +1875,14 @@ mod tests {
         assert!(!is_backend_host("example.com", backend_uri));
         // Empty URI has no authority
         assert!(!is_backend_host("be.server", ""));
+        assert!(!is_backend_host(".", ""));
+        // Trailing root-label dot names the same host
+        assert!(is_backend_host("be.server.", backend_uri));
+        assert!(is_backend_host("be.server.:443", backend_uri));
+        assert!(is_backend_host("BE.Server.:443", backend_uri));
+        assert!(is_backend_host("be.server", "be.server."));
+        // A longer name under the backend's is a different host
+        assert!(!is_backend_host("be.server.evil.example", backend_uri));
     }
 
     #[test]
@@ -1856,6 +1910,42 @@ mod tests {
                 .to_string()
                 .contains("direct access to backend resource is not allowed")
         );
+    }
+
+    fn make_fastedge_request(uri: &str) -> anyhow::Error {
+        let connector = mock_http_connector::Connector::builder().build();
+        let mut backend =
+            Backend::<mock_http_connector::Connector>::builder(BackendStrategy::FastEdge)
+                .hostname("be.server")
+                .uri("http://be.server/".parse().unwrap())
+                .build(connector);
+        backend.propagate_headers(HeaderMap::new()).unwrap();
+        let req = Request {
+            method: Method::Get,
+            uri: uri.to_string(),
+            headers: vec![],
+            body: None,
+        };
+        backend.make_request(req).expect_err(uri)
+    }
+
+    #[test]
+    fn test_make_request_rejects_backend_host_with_trailing_dot() {
+        for uri in ["http://be.server./path", "http://BE.server.:443/path"] {
+            let err = make_fastedge_request(uri).to_string();
+            assert!(
+                err.contains("direct access to backend resource is not allowed"),
+                "{uri}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_make_request_rejects_scoped_ipv6() {
+        for uri in ["http://[fe80::1%25eth0]/internal", "http://[::1%25lo]:80/"] {
+            let err = make_fastedge_request(uri).to_string();
+            assert!(err.contains("private host not allowed"), "{uri}: {err}");
+        }
     }
 
     #[test]
