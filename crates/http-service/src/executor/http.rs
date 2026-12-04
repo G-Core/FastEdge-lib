@@ -1,4 +1,4 @@
-use crate::executor;
+use crate::executor::{self, collect_request_body};
 use crate::executor::{HttpExecutor, X_CDN_REAL_HOST};
 use crate::state::HttpState;
 use anyhow::{Context, anyhow, bail};
@@ -6,7 +6,6 @@ use async_trait::async_trait;
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_backend::Backend;
 use http_body_util::{BodyExt, Full};
-use hyper::body::Body;
 use reactor::gcore::fastedge;
 use runtime::util::stats::{StatsTimer, StatsVisitor};
 use runtime::{InstancePre, store::StoreBuilder};
@@ -36,8 +35,7 @@ where
         stats: Arc<dyn StatsVisitor>,
     ) -> anyhow::Result<Response<HyperOutgoingBody>>
     where
-        B: BodyExt + Send,
-        <B as Body>::Data: Send,
+        B: BodyExt<Data = bytes::Bytes> + Send + 'static,
     {
         // Start timing for stats
         let stats_timer = StatsTimer::new(stats.clone());
@@ -63,11 +61,7 @@ where
             })
             .collect::<Vec<(String, String)>>();
 
-        let body = body
-            .collect()
-            .await
-            .map_err(|_| anyhow!("body read error"))?
-            .to_bytes();
+        let body = collect_request_body(body).await?;
         let body = if body.is_empty() {
             None
         } else {

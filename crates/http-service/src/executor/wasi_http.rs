@@ -9,8 +9,7 @@ use ::http::{HeaderMap, Request, Response, Uri, header};
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use http_backend::Backend;
-use http_body_util::{BodyExt, Full};
-use hyper::body::Body;
+use http_body_util::BodyExt;
 use runtime::util::stats::{StatsTimer, StatsVisitor};
 use runtime::{InstancePre, store::StoreBuilder};
 use smol_str::SmolStr;
@@ -41,8 +40,7 @@ where
         stats: Arc<dyn StatsVisitor>,
     ) -> anyhow::Result<Response<HyperOutgoingBody>>
     where
-        B: BodyExt + Send,
-        <B as Body>::Data: Send,
+        B: BodyExt<Data = bytes::Bytes> + Send + 'static,
     {
         // Start timing for stats
         let stats_timer = StatsTimer::new(stats.clone());
@@ -71,14 +69,14 @@ where
             parts.uri = Uri::from_parts(uparts)?;
         }
 
-        //TODO: send streamed request body
-        let body = body
-            .collect()
-            .await
-            .map_err(|_| anyhow!("body read error"))?
-            .to_bytes();
-        let body = Full::new(body).map_err(|never| match never {});
-        let body: HyperOutgoingBody = body.boxed_unsync();
+        // Pass the request body through to wasi:http as a stream. Buffering it
+        // here would duplicate the full request in host memory before guest code
+        // has a chance to consume it.
+        let body = body.map_err(|_| {
+            wasmtime_wasi_http::Error::Connect(std::io::Error::other(
+                "incoming request body read failed",
+            ))
+        });
 
         let properties = executor::get_properties(&parts.headers);
         let mut store_builder = self

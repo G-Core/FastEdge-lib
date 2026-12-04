@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Error, Result, anyhow};
 use http::{HeaderMap, HeaderName, Uri, header, uri::Scheme};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
 use hyper::rt::ReadBufCursor;
 use hyper_util::client::legacy::Client;
@@ -35,6 +35,24 @@ use reactor::gcore::fastedge::{
 type HeaderNameList = Vec<HeaderName>;
 
 pub const SERVER_NAME_HEADER: &str = "server_name";
+
+/// Maximum size of an HTTP body FastEdge buffers in host memory.
+pub const MAX_BUFFERED_BODY_BYTES: usize = 1024 * 1024;
+
+/// Collect a body while enforcing the shared FastEdge buffering limit.
+///
+/// The limit is applied to bytes actually yielded by the body, so it also
+/// covers chunked responses and peers that omit or lie about Content-Length.
+pub async fn collect_limited_body<B>(
+    body: B,
+) -> Result<http_body_util::Collected<B::Data>, Box<dyn std::error::Error + Send + Sync>>
+where
+    B: hyper::body::Body,
+    B::Data: bytes::Buf,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    Limited::new(body, MAX_BUFFERED_BODY_BYTES).collect().await
+}
 
 // Header names used by FastEdge routing — single source of truth so a typo
 // can't slip in at one of the several push/filter sites that reference them.
@@ -521,11 +539,20 @@ where
                 None
             };
 
-            let body_bytes = body
-                .collect()
+            let body_bytes = collect_limited_body(body)
                 .await
                 .map_err(|error| {
-                    warn!(cause=?error, "receiving body from backend");
+                    if error
+                        .downcast_ref::<http_body_util::LengthLimitError>()
+                        .is_some()
+                    {
+                        warn!(
+                            limit_bytes = MAX_BUFFERED_BODY_BYTES,
+                            "backend response body exceeds limit"
+                        );
+                    } else {
+                        warn!(cause=?error, "receiving body from backend");
+                    }
                     HttpError::RequestError
                 })?
                 .to_bytes();
@@ -2060,5 +2087,21 @@ mod tests {
         assert!(result.is_ok());
         let built = result.unwrap();
         assert!(built.headers().get("fastedge-app-id").is_none());
+    }
+
+    #[tokio::test]
+    async fn collect_limited_body_accepts_exact_limit_and_rejects_one_byte_over() {
+        let exact = Full::new(Bytes::from(vec![0; MAX_BUFFERED_BODY_BYTES]));
+        let collected = collect_limited_body(exact).await.unwrap();
+        assert_eq!(collected.to_bytes().len(), MAX_BUFFERED_BODY_BYTES);
+
+        let oversized = Full::new(Bytes::from(vec![0; MAX_BUFFERED_BODY_BYTES + 1]));
+        let error = collect_limited_body(oversized).await.unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<http_body_util::LengthLimitError>()
+                .is_some(),
+            "unexpected body limit error: {error}"
+        );
     }
 }

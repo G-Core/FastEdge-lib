@@ -8,7 +8,9 @@ use std::sync::Arc;
 use ::http::{HeaderMap, HeaderValue};
 use anyhow::Result;
 use async_trait::async_trait;
-use http_body_util::BodyExt;
+use bytes::{Buf, Bytes};
+use http_backend::MAX_BUFFERED_BODY_BYTES;
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::Body;
 use runtime::{App, WasmEngine};
 use smol_str::SmolStr;
@@ -22,6 +24,58 @@ pub(crate) static TRACEPARENT: &str = "traceparent";
 pub(crate) static X_CDN_REQUESTOR: &str = "x-cdn-requestor";
 pub(crate) static X_CDN_REAL_HOST: &str = "x-cdn-real-host";
 
+#[derive(Debug)]
+pub(crate) struct RequestBodyTooLarge;
+
+impl std::fmt::Display for RequestBodyTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("request body exceeds the FastEdge buffering limit")
+    }
+}
+
+impl std::error::Error for RequestBodyTooLarge {}
+
+/// Buffer an incoming application request body under the shared byte ceiling.
+pub(crate) async fn collect_request_body<B>(body: B) -> Result<Bytes>
+where
+    B: Body + Send,
+    B::Data: Buf + Send,
+{
+    // Normalize the upstream error before `Limited`, whose boxed error type
+    // requires `Send + Sync` from the wrapped body's error.
+    let body = body.map_err(|_| std::io::Error::other("body read error"));
+    Limited::new(body, MAX_BUFFERED_BODY_BYTES)
+        .collect()
+        .await
+        .map(|collected| collected.to_bytes())
+        .map_err(|error| {
+            if error.downcast_ref::<LengthLimitError>().is_some() {
+                anyhow::Error::new(RequestBodyTooLarge)
+            } else {
+                anyhow::anyhow!("body read error: {error}")
+            }
+        })
+}
+
+#[cfg(test)]
+mod body_limit_tests {
+    use super::*;
+    use http_body_util::Full;
+
+    #[tokio::test]
+    async fn request_body_limit_accepts_boundary_and_rejects_oversize() {
+        let exact = Full::new(Bytes::from(vec![0; MAX_BUFFERED_BODY_BYTES]));
+        assert_eq!(
+            collect_request_body(exact).await.unwrap().len(),
+            MAX_BUFFERED_BODY_BYTES
+        );
+
+        let oversized = Full::new(Bytes::from(vec![0; MAX_BUFFERED_BODY_BYTES + 1]));
+        let error = collect_request_body(oversized).await.unwrap_err();
+        assert!(error.chain().any(|cause| cause.is::<RequestBodyTooLarge>()));
+    }
+}
+
 // async_trait puts a bare `#[must_use]` on the boxed future it returns.
 #[allow(clippy::double_must_use)]
 #[async_trait]
@@ -32,8 +86,7 @@ pub trait HttpExecutor {
         stats: Arc<dyn StatsVisitor>,
     ) -> Result<hyper::Response<HyperOutgoingBody>>
     where
-        B: BodyExt + Send,
-        <B as Body>::Data: Send;
+        B: BodyExt<Data = Bytes> + Send + 'static;
 }
 
 pub trait ExecutorFactory<C> {
