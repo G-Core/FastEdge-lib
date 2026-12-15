@@ -116,7 +116,7 @@ fastedge-run http [OPTIONS] --port <PORT> --wasm <WASM>
 | `--geo` | Inject sample Gcore PoP geo headers into each request |
 | `-m <BYTES>` | Memory limit for the Wasm instance (default: 128 MB) |
 | `--max-duration <MS>` | Max execution time of the app's own code in milliseconds, in steps of 10 ms (default: 60 000 ms). Time spent waiting in a host call is bounded by this plus 30 s |
-| `--wasi-http <BOOL>` | Enable the WASI HTTP interface |
+| `--wasi-http <BOOL>` | App interface: `true` for `wasi:http/incoming-handler`, `false` for `gcore:fastedge/http-handler`. Optional: by default the interface the app exports is used (`wasi:http` first). When given, an app that does not export that interface fails the start |
 | `--dotenv [PATH]` | Load variables from dotenv files (see [Dotenv support](#dotenv-support)) |
 
 #### Basic example

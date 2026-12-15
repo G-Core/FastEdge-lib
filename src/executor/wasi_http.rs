@@ -9,7 +9,6 @@ use http::{Request, Response};
 use http_backend::Backend;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Body;
-use runtime::InstancePre;
 use runtime::store::StoreBuilder;
 use std::time::Duration;
 use tracing::Instrument;
@@ -24,19 +23,20 @@ const DEFAULT_AUTHORITY: &str = "localhost";
 /// Executor of apps built on the standard `wasi:http` proxy world.
 #[derive(Clone)]
 pub struct WasiHttpExecutor {
-    instance_pre: InstancePre<State>,
+    proxy_pre: ProxyPre<runtime::Data<State>>,
     store_builder: StoreBuilder,
     backend: Backend<Connector>,
 }
 
 impl WasiHttpExecutor {
+    /// `proxy_pre` is the app checked to export `wasi:http/incoming-handler`.
     pub fn new(
-        instance_pre: InstancePre<State>,
+        proxy_pre: ProxyPre<runtime::Data<State>>,
         store_builder: StoreBuilder,
         backend: Backend<Connector>,
     ) -> Self {
         Self {
-            instance_pre,
+            proxy_pre,
             store_builder,
             backend,
         }
@@ -77,8 +77,7 @@ impl WasiHttpExecutor {
             .map_err(anyhow::Error::from)
             .context("new response outparam")?;
 
-        let proxy = ProxyPre::new(self.instance_pre)?;
-        let proxy = match proxy.instantiate_async(&mut store).await {
+        let proxy = match self.proxy_pre.instantiate_async(&mut store).await {
             Ok(proxy) => proxy,
             Err(error) => return Err(instantiation_error(&store, error.into())),
         };

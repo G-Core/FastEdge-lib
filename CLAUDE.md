@@ -58,9 +58,11 @@ Every Wasmtime `Store` holds a `Data<T>` (in `crates/runtime/src/lib.rs`). It bu
 
 `src/executor/` has two executors, laid out like the edge's HTTP service:
 - `HttpExecutor` (`http.rs`) — the FastEdge `gcore:fastedge/http-handler` WIT export (default).
-- `WasiHttpExecutor` (`wasi_http.rs`) — standard `wasi:http/incoming-handler` (`--wasi-http true`).
+- `WasiHttpExecutor` (`wasi_http.rs`) — standard `wasi:http/incoming-handler`.
 
-`Context::make_executor` picks one at start, as an `Executor` enum that is cloned per request.
+`Context::make_executor` picks one at start, as an `Executor` enum that is cloned per request: by the
+interface the app exports (`wasi:http/incoming-handler` first, then `gcore:fastedge/http-handler`), or
+by `--wasi-http <BOOL>` when given. An app that does not export the chosen interface fails the start.
 
 The edge's HTTP service (app routing, statistics, access log, outbound-request rewriting) is not
 in this repository: `fastedge-run` has its own small service for one app. Keep what an app

@@ -4,6 +4,7 @@ use crate::http::{Connector, State};
 use crate::key_value::CliStoreManager;
 use crate::secret::SecretImpl;
 use crate::stores_service::StoresService;
+use anyhow::Context as _;
 use http_backend::Backend;
 use http_backend::stats::ExtRequestStats;
 use key_value_store::ReadStats;
@@ -18,6 +19,7 @@ use std::time::Duration;
 use utils::{Dictionary, UserDiagStats};
 use wasmtime::Engine;
 use wasmtime::component::Component;
+use wasmtime_wasi_http::p2::bindings::ProxyPre;
 
 /// Test tool execution context
 #[derive(Clone)]
@@ -27,7 +29,8 @@ pub struct Context {
     pub(crate) app: App,
     pub(crate) backend: Backend<Connector>,
     pub(crate) wasm_bytes: Arc<[u8]>,
-    pub(crate) wasi_http: bool,
+    /// `--wasi-http`: the app interface to serve, or `None` to take the one the app exports.
+    pub(crate) wasi_http: Option<bool>,
     pub(crate) cache_backend: Arc<dyn cache::CacheBackend>,
     pub(crate) stores_service: Option<Arc<StoresService>>,
     pub(crate) graph_registry: CachedGraphRegistry,
@@ -46,6 +49,10 @@ impl ContextT for Context {
 impl Context {
     /// Builds the executor of the app. Blocking and CPU-bound: it compiles the component and
     /// preloads the app's wasi-nn graphs.
+    ///
+    /// The executor follows the interface the app exports — `wasi:http/incoming-handler` first,
+    /// then `gcore:fastedge/http-handler` — unless `--wasi-http` names one; an app that does not
+    /// export the interface it is to be served on fails here, not on every request.
     pub(crate) fn make_executor(&self, engine: &WasmEngine<State>) -> anyhow::Result<Executor> {
         let app = &self.app;
         let mut dictionary = Dictionary::new();
@@ -73,13 +80,31 @@ impl Context {
 
         let component = Component::new(&self.engine, componentize_if_necessary(&self.wasm_bytes)?)?;
         let instance_pre = engine.component_instantiate_pre(&component)?;
-        Ok(if self.wasi_http {
+        let proxy_pre = ProxyPre::new(instance_pre.clone());
+        let http_handler = HttpExecutor::is_exported_by(&component);
+        let wasi_http = match self.wasi_http {
+            Some(wasi_http) => wasi_http,
+            None if proxy_pre.is_ok() => true,
+            None if http_handler => false,
+            None => anyhow::bail!(
+                "the app exports neither `wasi:http/incoming-handler` nor \
+                 `gcore:fastedge/http-handler`"
+            ),
+        };
+        Ok(if wasi_http {
+            let proxy_pre = proxy_pre.map_err(anyhow::Error::from).context(
+                "`--wasi-http true`: the app does not export `wasi:http/incoming-handler`",
+            )?;
             Executor::WasiHttp(WasiHttpExecutor::new(
-                instance_pre,
+                proxy_pre,
                 store_builder,
                 self.backend.clone(),
             ))
         } else {
+            anyhow::ensure!(
+                http_handler,
+                "`--wasi-http false`: the app does not export `gcore:fastedge/http-handler`"
+            );
             Executor::Http(HttpExecutor::new(
                 instance_pre,
                 store_builder,

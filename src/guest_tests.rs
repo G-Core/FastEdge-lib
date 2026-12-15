@@ -50,8 +50,15 @@ fn pairs(pairs: &[(&str, &str)]) -> HashMap<SmolStr, SmolStr> {
 }
 
 /// The service as `main` builds it, for the guest of `interface`; `configure` plays the
-/// command line.
+/// command line. Without `--wasi-http`, so the interface is the one the guest exports.
 fn service(interface: Interface, configure: impl FnOnce(&mut Context)) -> HttpService {
+    try_service(interface, configure).expect("service")
+}
+
+fn try_service(
+    interface: Interface,
+    configure: impl FnOnce(&mut Context),
+) -> anyhow::Result<HttpService> {
     let engine = Engine::new(&WasmConfig::default()).expect("engine");
     let mut context = Context {
         headers: HashMap::new(),
@@ -69,13 +76,39 @@ fn service(interface: Interface, configure: impl FnOnce(&mut Context)) -> HttpSe
             Interface::HttpHandler => HTTP_HANDLER_APP.into(),
             Interface::WasiHttp => WASI_HTTP_APP.into(),
         },
-        wasi_http: matches!(interface, Interface::WasiHttp),
+        wasi_http: None,
         cache_backend: Arc::new(MemoryCacheBackend::new()),
         stores_service: None,
         graph_registry: CachedGraphRegistry::new(),
     };
     configure(&mut context);
-    ServiceBuilder::new(context).build().expect("service")
+    ServiceBuilder::new(context).build()
+}
+
+/// The error of a service that must not start.
+fn start_error(interface: Interface, wasi_http: bool) -> String {
+    match try_service(interface, |context| context.wasi_http = Some(wasi_http)) {
+        Ok(_) => panic!("the service started"),
+        Err(error) => format!("{error:#}"),
+    }
+}
+
+#[tokio::test]
+async fn wasi_http_flag_matching_the_app_starts() {
+    try_service(Interface::WasiHttp, |c| c.wasi_http = Some(true)).expect("wasi-http");
+    try_service(Interface::HttpHandler, |c| c.wasi_http = Some(false)).expect("http-handler");
+}
+
+#[tokio::test]
+async fn wasi_http_flag_on_an_http_handler_app_fails_the_start() {
+    let error = start_error(Interface::HttpHandler, true);
+    assert!(error.contains("wasi:http/incoming-handler"), "{error}");
+}
+
+#[tokio::test]
+async fn http_handler_flag_on_a_wasi_http_app_fails_the_start() {
+    let error = start_error(Interface::WasiHttp, false);
+    assert!(error.contains("gcore:fastedge/http-handler"), "{error}");
 }
 
 fn get(path: &str, headers: &[(&str, &str)]) -> Request<Empty<Bytes>> {

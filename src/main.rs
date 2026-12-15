@@ -72,7 +72,8 @@ struct HttpRunArgs {
     /// Limit execution duration
     #[arg(long)]
     max_duration: Option<u64>,
-    /// Enable WASI HTTP interface
+    /// App interface: `true` for `wasi:http/incoming-handler`, `false` for
+    /// `gcore:fastedge/http-handler`. Default: the one the app exports
     #[arg(long)]
     wasi_http: Option<bool>,
     /// Secret variable list
@@ -207,7 +208,7 @@ async fn main() -> anyhow::Result<()> {
                 app: cli_app,
                 backend,
                 wasm_bytes: wasm_bytes.into(),
-                wasi_http: run.wasi_http.unwrap_or_default(),
+                wasi_http: run.wasi_http,
                 cache_backend,
                 stores_service,
                 graph_registry: CachedGraphRegistry::new(),

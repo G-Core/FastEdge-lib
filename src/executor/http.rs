@@ -13,7 +13,11 @@ use reactor::gcore::fastedge;
 use runtime::InstancePre;
 use runtime::store::StoreBuilder;
 use std::time::Duration;
+use wasmtime::component::Component;
 use wasmtime_wasi_http::p2::body::HyperOutgoingBody;
+
+const HTTP_HANDLER: &str = "gcore:fastedge/http-handler";
+const PROCESS: &str = "process";
 
 /// Executor of apps built on the FastEdge `http-handler` interface.
 #[derive(Clone)]
@@ -24,6 +28,14 @@ pub struct HttpExecutor {
 }
 
 impl HttpExecutor {
+    /// Whether `component` exports the `http-handler` interface this executor calls.
+    pub fn is_exported_by(component: &Component) -> bool {
+        component
+            .get_export_index(None, HTTP_HANDLER)
+            .and_then(|handler| component.get_export_index(Some(&handler), PROCESS))
+            .is_some()
+    }
+
     pub fn new(
         instance_pre: InstancePre<State>,
         store_builder: StoreBuilder,
@@ -69,9 +81,9 @@ impl HttpExecutor {
             Ok(instance) => instance,
             Err(error) => return Err(instantiation_error(&store, error.into())),
         };
-        let handler = instance.get_export_index(&mut store, None, "gcore:fastedge/http-handler");
+        let handler = instance.get_export_index(&mut store, None, HTTP_HANDLER);
         let process = instance
-            .get_export_index(&mut store, handler.as_ref(), "process")
+            .get_export_index(&mut store, handler.as_ref(), PROCESS)
             .ok_or_else(|| anyhow!("gcore:fastedge/http-handler instance not found"))?;
         let process = instance
             .get_typed_func::<(fastedge::http::Request,), (fastedge::http::Response,)>(
