@@ -113,6 +113,7 @@ fastedge-run http [OPTIONS] --port <PORT> --wasm <WASM>
 | `--rsp-headers <KEY=VALUE>` | Extra headers added to every response (repeatable) |
 | `--propagate-header <NAME>` | Forward this header from the incoming request as-is (repeatable) |
 | `--kv-stores <NAME=URL>` | Key-value store: map a store name to a Redis URL (repeatable) |
+| `--dbs <NAME=URL>` | SQL database (`gcore:db/sql`): map a binding name to a PostgreSQL connection string (repeatable) |
 | `--geo` | Inject sample Gcore PoP geo headers into each request |
 | `-m <BYTES>` | Memory limit for the Wasm instance (default: 128 MB) |
 | `--max-duration <MS>` | Time a request may take, in milliseconds from its start, in steps of 10 ms (default: 60 000 ms). Time spent waiting in a host call (an outbound request, a sleep) counts too. The limit is checked while the app's code runs: an app still waiting in a host call is stopped at this plus 30 s |
@@ -181,6 +182,31 @@ fastedge-run http \
 
 The store name on the left (`sessions`, `cache`) is the identifier the Wasm app uses to open
 the store. The value on the right is the Redis connection URL passed to the Redis client.
+
+#### SQL databases
+
+Bind a database name (as the app opens it with `gcore:db/sql`) to a PostgreSQL connection
+string with `--dbs <NAME=URL>`; repeat the flag for more bindings. Without it every binding is
+unknown (`no-such-database`).
+
+```bash
+fastedge-run http \
+  --port 8080 \
+  --wasm ./my_app.wasm \
+  --dbs main=postgres://user:password@localhost:5432/app
+```
+
+This is a simple backend for trying an app locally, not the edge's:
+
+- One connection per binding, opened on the first call and opened again after it breaks; calls
+  take turns on it.
+- `sslmode` is `disable`, `prefer` (default) or `require`. The server certificate is checked
+  against the system trust store.
+- Results use the same value mapping as the edge for booleans, integers, floats, `numeric`,
+  text types, enums, JSON, `bytea` and UUIDs. A column of any other type (timestamps, arrays, ...)
+  fails the statement: cast it in the SQL, e.g. `created_at::text`.
+- `BEGIN` / `COMMIT` and other transaction control statements are refused, because the
+  connection is shared by all requests. Use `batch`, which runs its statements in one transaction.
 
 #### Geo headers
 
