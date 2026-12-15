@@ -2,19 +2,19 @@ mod cache;
 mod context;
 mod dotenv;
 mod executor;
+mod http;
 mod key_value;
 mod request_trace;
 mod secret;
 mod stores_service;
 
 use crate::cache::{MemoryCacheBackend, ServiceCacheBackend};
-use crate::context::StatsStub;
+use crate::http::HttpService;
 use bytesize::MB;
 use clap::{Args, Parser, Subcommand};
 use context::Context;
 use dotenv::{DotEnvInjector, EnvArgType};
 use http_backend::{Backend, BackendStrategy, SERVER_NAME_HEADER};
-use http_service::{HttpConfig, HttpService};
 use hyper_tls::HttpsConnector;
 use hyper_util::client::legacy::connect::HttpConnector;
 use runtime::app::{CacheMode, KvStoreOption, Status};
@@ -91,7 +91,7 @@ struct HttpRunArgs {
 async fn main() -> anyhow::Result<()> {
     // All FastEdge crates log through `tracing`, so install a `tracing` subscriber
     // (not a `log`-only logger) and let `RUST_LOG` drive the filter, e.g.
-    // `RUST_LOG=info,http_service=debug`.
+    // `RUST_LOG=info,fastedge_run=debug`.
     // With a stores service, the traceparent layer also sees the engine's `http` request
     // spans (and nothing else), whatever `RUST_LOG` says, for the storage trace.
     let traceparent = std::env::var_os(stores_service::ENV).map(|_| {
@@ -105,8 +105,6 @@ async fn main() -> anyhow::Result<()> {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         ))
         .init();
-    #[cfg(target_family = "unix")]
-    let shutdown_coordinator = shellflip::ShutdownCoordinator::new();
     let args = Cli::parse();
     let config = WasmConfig::default();
     let engine = Engine::new(&config)?;
@@ -221,7 +219,7 @@ async fn main() -> anyhow::Result<()> {
             let context = Context {
                 headers,
                 engine,
-                app: Some(cli_app),
+                app: cli_app,
                 backend,
                 wasm_bytes: wasm_bytes.into(),
                 wasi_http: run.wasi_http.unwrap_or_default(),
@@ -230,16 +228,8 @@ async fn main() -> anyhow::Result<()> {
                 graph_registry: CachedGraphRegistry::new(),
             };
 
-            let http: HttpService<Context, StatsStub> = ServiceBuilder::new(context).build()?;
-            let http = http.run(HttpConfig {
-                all_interfaces: false,
-                port: run.port,
-                #[cfg(target_family = "unix")]
-                cancel: shutdown_coordinator.handle_weak(),
-                listen_fd: None,
-                backoff: 64,
-                cpu_handle: None,
-            });
+            let http: HttpService = ServiceBuilder::new(context).build()?;
+            let http = http.run(run.port);
             #[cfg(target_family = "unix")]
             let mut terminate =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -248,17 +238,9 @@ async fn main() -> anyhow::Result<()> {
             let mut terminate = tokio::signal::windows::ctrl_close()?;
 
             tokio::select! {
-                res = http => {
-                    res?
-                },
-                _ = tokio::signal::ctrl_c() => {
-                    #[cfg(target_family = "unix")]
-                    shutdown_coordinator.shutdown().await
-                }
-                _ = terminate.recv() => {
-                    #[cfg(target_family = "unix")]
-                    shutdown_coordinator.shutdown().await
-                }
+                res = http => res?,
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
             }
         }
     };

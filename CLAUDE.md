@@ -11,7 +11,7 @@ cargo build --all-features
 # Run the full unit-test suite (CI command)
 cargo test --all
 cargo test -p <crate>                       # one crate, e.g. -p cache
-cargo test -p http-service <test_name>      # one test by substring
+cargo test -p fastedge-run <test_name>      # one test by substring
 
 # Lint / format (CI runs both with -Dwarnings)
 cargo fmt --all -- --check
@@ -34,8 +34,8 @@ cargo run --bin fastedge-run -- http --port 8080 --wasm ./my_app.wasm
 The workspace is a layered Wasm execution stack. Top to bottom:
 
 ```
-src/                 fastedge-run CLI binary (the only consumer of everything below)
-crates/http-service/ Hyper server + per-request executor (HttpExecutorImpl, WasiHttpExecutorImpl)
+src/                 fastedge-run CLI binary: a local HTTP service (`src/http.rs`) and executor
+                     (`src/executor.rs`) for one app, with stub stores, secrets and statistics
 crates/runtime/      Wasmtime engine, WasmConfig, Data<T> store state, ProxyLimiter, pooling alloc
 crates/reactor/      `bindgen!` of the FastEdge WIT world (host-trait surface for guests)
 crates/http-backend/ Outbound HTTP client used by guest WASI-HTTP requests
@@ -55,15 +55,19 @@ Every Wasmtime `Store` holds a `Data<T>` (in `crates/runtime/src/lib.rs`). It bu
 
 ### Executor selection
 
-`http-service` exposes two executors behind the same `HttpExecutor` trait:
-- `HttpExecutorImpl` — the FastEdge `http-handler` WIT export.
-- `WasiHttpExecutorImpl` — standard `wasi:http/incoming-handler`.
+`src/executor.rs` (`Executor`) runs a request through one of two guest exports:
+- the FastEdge `gcore:fastedge/http-handler` WIT export (default), or
+- standard `wasi:http/incoming-handler` (`--wasi-http true`).
 
-`ExecutorFactory::get_executor` decides which one based on the `App` config / wasi_http flag.
+It is built once, at start (`Context::make_executor`), and cloned per request.
+
+The edge's HTTP service (app routing, statistics, access log, outbound-request rewriting) is not
+in this repository: `fastedge-run` has its own small service for one app. Keep what an app
+developer observes — request/response headers, the error statuses below — in line with the edge.
 
 ### Internal status codes
 
-5xx responses carry an `X-CDN-Internal-Status` header (3000–3999). The mapping (timeouts vs OOM vs trap kinds) is duplicated as `pub(crate) const`s in `crates/http-service/src/lib.rs` and as the table in README.md — keep both in sync when changing.
+5xx responses carry an `X-CDN-Internal-Status` header (3000–3999). The mapping (timeouts vs OOM vs trap kinds) lives in `classify` in `src/http.rs` and as the table in README.md — keep both in sync, and in line with the edge's HTTP service, when changing.
 
 ### Plugging in a cache backend
 

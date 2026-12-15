@@ -212,7 +212,7 @@ numeric code in the range **3000–3999** that identifies the exact failure reas
 
 | Code | HTTP status | Meaning |
 |------|-------------|---------|
-| `3000` | 530 | Context setup error — failed to instantiate the Wasm executor |
+| `3000` | 530 | Context setup error — the edge could not prepare the app. Not returned by `fastedge-run`, which prepares the app at start and exits if it cannot |
 | `3001` | 530 | Generic execute error (unclassified internal failure) |
 | `3002` | 533 | App exited with a non-zero exit code |
 | `3003` | 533 | Wasm trap — unknown or unclassified trap |

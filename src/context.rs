@@ -1,27 +1,22 @@
-use crate::executor::RunExecutor;
+use crate::executor::Executor;
+use crate::http::{Connector, State};
 use crate::key_value::CliStoreManager;
 use crate::secret::SecretImpl;
 use crate::stores_service::StoresService;
 use http_backend::Backend;
 use http_backend::stats::ExtRequestStats;
-use http_service::executor::{HttpExecutorImpl, WasiHttpExecutorImpl};
-use http_service::state::HttpState;
-use http_service::{ContextHeaders, ExecutorFactory};
-use hyper_tls::HttpsConnector;
-use hyper_util::client::legacy::connect::HttpConnector;
 use key_value_store::ReadStats;
 use runtime::app::{KvStoreOption, SecretOption};
 use runtime::logger::{Console, Logger};
 use runtime::util::stats::{CdnPhase, StatsVisitor};
 use runtime::{
-    App, CachedGraphRegistry, ContextT, ExecutorCache, PreCompiledLoader, Router, WasiVersion,
-    WasmEngine, componentize_if_necessary,
+    App, CachedGraphRegistry, ContextT, PreCompiledLoader, WasiVersion, WasmEngine,
+    componentize_if_necessary,
 };
 use secret::SecretStore;
 use smol_str::SmolStr;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 use utils::{Dictionary, UserDiagStats};
 use wasmtime::component::Component;
@@ -32,8 +27,8 @@ use wasmtime::{Engine, Module};
 pub struct Context {
     pub(crate) headers: HashMap<SmolStr, SmolStr>,
     pub(crate) engine: Engine,
-    pub(crate) app: Option<App>,
-    pub(crate) backend: Backend<HttpsConnector<HttpConnector>>,
+    pub(crate) app: App,
+    pub(crate) backend: Backend<Connector>,
     pub(crate) wasm_bytes: Arc<[u8]>,
     pub(crate) wasi_http: bool,
     pub(crate) cache_backend: Arc<dyn cache::CacheBackend>,
@@ -53,13 +48,13 @@ impl PreCompiledLoader<u64> for Context {
 }
 
 impl ContextT for Context {
-    type BackendConnector = HttpsConnector<HttpConnector>;
+    type BackendConnector = Connector;
     fn make_logger(&self, _app_name: SmolStr, _wrk: &App) -> Logger {
         let logger = Logger::default();
         logger.with_appender(Console::default())
     }
 
-    fn backend(&self) -> Backend<HttpsConnector<HttpConnector>> {
+    fn backend(&self) -> Backend<Connector> {
         self.backend.to_owned()
     }
 
@@ -102,19 +97,15 @@ impl ContextT for Context {
         _caller_ip: std::net::Ipv4Addr,
         _cfg: &App,
     ) -> Arc<dyn StatsVisitor> {
-        Arc::new(StatsStub::default())
+        Arc::new(StatsStub)
     }
 }
 
 impl Context {
-    /// Builds an executor for `app`. Blocking and CPU-bound (component compilation,
-    /// wasi-nn graph preload), so it must run on the blocking pool.
-    fn make_executor(
-        &self,
-        name: SmolStr,
-        app: &App,
-        engine: &WasmEngine<HttpState<HttpsConnector<HttpConnector>>>,
-    ) -> anyhow::Result<RunExecutor> {
+    /// Builds the executor of the app. Blocking and CPU-bound: it compiles the component and
+    /// preloads the app's wasi-nn graphs.
+    pub(crate) fn make_executor(&self, engine: &WasmEngine<State>) -> anyhow::Result<Executor> {
+        let app = &self.app;
         let mut dictionary = Dictionary::new();
         for (k, v) in app.env.iter() {
             dictionary.insert(k.to_string(), v.to_string());
@@ -122,13 +113,12 @@ impl Context {
 
         let env = app.env.iter().collect::<Vec<(&SmolStr, &SmolStr)>>();
 
-        let logger = self.make_logger(name, app);
+        let logger = self.make_logger(SmolStr::default(), app);
         let secret_store = self.make_secret_store(app.secrets.as_ref())?;
         let key_value_store = self.make_key_value_store(app.kv_stores.as_ref());
 
-        let version = WasiVersion::Preview2;
         let store_builder = engine
-            .store_builder(version)
+            .store_builder(WasiVersion::Preview2)
             .set_env(&env)
             .preload_wasi_nn()?
             .max_memory_size(app.mem_limit)
@@ -141,75 +131,17 @@ impl Context {
 
         let component = self.loader().load_component(app.binary_id)?;
         let instance_pre = engine.component_instantiate_pre(&component)?;
-        if self.wasi_http {
-            Ok(RunExecutor::Wasi(WasiHttpExecutorImpl::new(
-                instance_pre,
-                store_builder,
-                self.backend(),
-                false,
-                app.app_id,
-            )))
-        } else {
-            Ok(RunExecutor::Http(HttpExecutorImpl::new(
-                instance_pre,
-                store_builder,
-                self.backend(),
-                false,
-                app.app_id,
-            )))
-        }
+        Ok(Executor::new(
+            instance_pre,
+            store_builder,
+            self.backend(),
+            self.wasi_http,
+        ))
     }
 }
 
-impl ExecutorFactory<HttpState<HttpsConnector<HttpConnector>>> for Context {
-    type Executor = RunExecutor;
-
-    async fn get_executor(
-        &self,
-        name: SmolStr,
-        app: &App,
-        engine: &WasmEngine<HttpState<HttpsConnector<HttpConnector>>>,
-    ) -> anyhow::Result<Self::Executor> {
-        // Building an executor compiles the component and may load a multi-GiB wasi-nn
-        // graph, so keep it off the async worker (as the server's `get_executor` does).
-        let this = self.clone();
-        let app = app.clone();
-        let engine = engine.clone();
-        tokio::task::spawn_blocking(move || this.make_executor(name, &app, &engine)).await?
-    }
-}
-
-impl ExecutorCache for Context {
-    async fn remove(&self, _name: &str) {
-        unreachable!()
-    }
-
-    fn remove_all(&self) {
-        unreachable!()
-    }
-}
-
-impl ContextHeaders for Context {
-    fn append_headers(&self) -> impl Iterator<Item = (SmolStr, SmolStr)> {
-        self.headers.iter().map(|(k, v)| (k.clone(), v.clone()))
-    }
-}
-
-impl Router for Context {
-    async fn lookup_by_name(&self, _name: &str) -> Option<App> {
-        self.app.to_owned()
-    }
-
-    async fn lookup_by_id(&self, _id: u64) -> Option<(SmolStr, App)> {
-        unreachable!()
-    }
-}
-
-#[derive(Default)]
-pub struct StatsStub {
-    elapsed: AtomicU64,
-    memory_used: AtomicU64,
-}
+/// The statistics of a request go nowhere in fastedge-run.
+pub struct StatsStub;
 
 impl ReadStats for StatsStub {
     fn count_kv_read(&self, _value: i32) {}
@@ -230,26 +162,18 @@ impl ExtRequestStats for StatsStub {
 impl StatsVisitor for StatsStub {
     fn status_code(&self, _status_code: u16) {}
 
-    fn memory_used(&self, memory_used: u64) {
-        self.memory_used
-            .store(memory_used, std::sync::atomic::Ordering::Relaxed);
-    }
+    fn memory_used(&self, _memory_used: u64) {}
 
     fn fail_reason(&self, _fail_reason: i32) {}
 
-    fn observe(&self, elapsed: Duration) {
-        self.elapsed.store(
-            elapsed.as_micros() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-    }
+    fn observe(&self, _elapsed: Duration) {}
 
     fn get_time_elapsed(&self) -> u64 {
-        self.elapsed.load(std::sync::atomic::Ordering::Relaxed)
+        0
     }
 
     fn get_memory_used(&self) -> u64 {
-        self.memory_used.load(std::sync::atomic::Ordering::Relaxed)
+        0
     }
 
     fn cdn_phase(&self, _phase: CdnPhase) {}
