@@ -8,8 +8,10 @@ package gcore:db@0.1.0;
 /// provider of the same SQL dialect (e.g. between PostgreSQL services) without code changes.
 /// Moving it to a database of another dialect means changing the application's SQL.
 ///
-/// Every call is a network round trip to a regional database. There is no session state between
-/// calls: each `query` auto-commits and each `batch` is its own transaction.
+/// Every call is a network round trip to a regional database. Each `query` auto-commits and
+/// each `batch` is its own transaction; there are no interactive transactions. Session state
+/// (`SET`, roles, session-level locks, temporary tables) may or may not survive from one call to
+/// the next, depending on which pooled connection serves it: do not rely on it either way.
 ///
 /// Calls are subject to host limits (timeout, response size, statements per batch). Exceeding
 /// them returns `error::timeout` or `error::limit`.

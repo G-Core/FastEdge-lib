@@ -473,6 +473,7 @@ mod tests {
             secrets: vec![],
             kv_stores: vec![],
             plan_id: 0,
+            dbs: Default::default(),
             cache_mode: Default::default(),
             qos: Default::default(),
         })
@@ -558,6 +559,7 @@ mod tests {
             secrets: vec![],
             kv_stores: vec![],
             plan_id: 0,
+            dbs: Default::default(),
             cache_mode: Default::default(),
             qos: Default::default(),
         });
@@ -618,6 +620,7 @@ mod tests {
             secrets: vec![],
             kv_stores: vec![],
             plan_id: 0,
+            dbs: Default::default(),
             cache_mode: Default::default(),
             qos: Default::default(),
         });

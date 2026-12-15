@@ -196,6 +196,7 @@ async fn main() -> anyhow::Result<()> {
                 secrets,
                 kv_stores,
                 plan_id: 0,
+                dbs: Default::default(),
                 cache_mode: CacheMode::Enabled,
                 qos: Default::default(),
             };

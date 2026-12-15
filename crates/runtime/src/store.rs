@@ -263,6 +263,12 @@ impl StoreBuilder {
         }
     }
 
+    /// Set the `gcore:db` SQL backends by binding name, each binding with its own implementation
+    /// (see [`db::sql::SqlBackends`]). Replaces [`Self::sql_backend`].
+    pub fn sql_backends(self, backends: Vec<(String, Arc<dyn db::sql::SqlBackend>)>) -> Self {
+        self.sql_backend(Arc::new(db::sql::SqlBackends::new(backends)))
+    }
+
     /// Set the `gcore:db` KV backend. If not set, every binding is unknown
     /// (see [`db::kv::NoKvBackend`]).
     pub fn kv_backend(self, kv_backend: Arc<dyn db::kv::KvBackend>) -> Self {

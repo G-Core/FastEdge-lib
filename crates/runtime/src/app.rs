@@ -29,6 +29,9 @@ pub struct App {
     pub secrets: Vec<SecretOption>,
     #[serde(default)]
     pub kv_stores: Vec<KvStoreOption>,
+    /// Database bindings: `name` is what the app opens, `conn` the encrypted connection string.
+    #[serde(default)]
+    pub dbs: Vec<DbOption>,
     #[serde(default)]
     pub plan_id: u64,
     #[serde(default)]
@@ -77,6 +80,16 @@ pub type SecretValues = Vec<SecretValue>;
 pub struct SecretValue {
     pub effective_from: u64,
     pub value: String,
+}
+
+/// A database binding of the app.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DbOption {
+    /// The binding name the app passes to `database.open`.
+    pub name: SmolStr,
+    /// The connection string, encrypted like a secret value (`SecretValue::value`, same key).
+    /// The guest never sees it.
+    pub conn: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -343,7 +356,8 @@ mod tests {
             "plan_id": 0,
             "status": 1,
             "debug_until": "2037-01-01T12:00:27.87Z",
-            "secrets":[{"name":"SECRET","secret_values":[{"effective_from":0,"value":"encrypted"}]}]
+            "secrets":[{"name":"SECRET","secret_values":[{"effective_from":0,"value":"encrypted"}]}],
+            "dbs":[{"name":"db","conn":"encrypted"}]
 
         });
         let json = assert_ok!(serde_json::to_string_pretty(&json));
@@ -368,6 +382,10 @@ mod tests {
                 }],
             }],
             kv_stores: vec![],
+            dbs: vec![DbOption {
+                name: "db".to_smolstr(),
+                conn: "encrypted".to_string(),
+            }],
             plan_id: 0,
             cache_mode: CacheMode::Disabled,
             qos: Qos::Normal,

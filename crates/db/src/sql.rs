@@ -4,6 +4,7 @@ pub use crate::Session;
 use crate::{DbImpl, open_name, open_rep};
 use reactor::gcore::db::{sql_sync, sql_types};
 use secret::SecretStore;
+use std::sync::Arc;
 use wasmtime::component::Resource;
 
 pub use sql_sync::Database;
@@ -61,6 +62,50 @@ impl SqlBackend for NoSqlBackend {
         _: Vec<Statement>,
     ) -> Result<Vec<QueryResult>, Error> {
         Err(Error::NoSuchDatabase)
+    }
+}
+
+/// One backend per binding name, each of its own kind (PostgreSQL, libSQL, ...). A name that is
+/// not listed is unknown; of two entries with one name the first is used.
+pub struct SqlBackends(Vec<(String, Arc<dyn SqlBackend>)>);
+
+impl SqlBackends {
+    pub fn new(backends: Vec<(String, Arc<dyn SqlBackend>)>) -> Self {
+        Self(backends)
+    }
+
+    fn get(&self, name: &str) -> Result<&dyn SqlBackend, Error> {
+        self.0
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, backend)| backend.as_ref())
+            .ok_or(Error::NoSuchDatabase)
+    }
+}
+
+#[async_trait::async_trait]
+impl SqlBackend for SqlBackends {
+    async fn open(&self, name: &str) -> Result<(), Error> {
+        self.get(name)?.open(name).await
+    }
+
+    async fn query(
+        &self,
+        name: &str,
+        session: &Session,
+        sql: String,
+        params: Vec<Value>,
+    ) -> Result<QueryResult, Error> {
+        self.get(name)?.query(name, session, sql, params).await
+    }
+
+    async fn batch(
+        &self,
+        name: &str,
+        session: &Session,
+        statements: Vec<Statement>,
+    ) -> Result<Vec<QueryResult>, Error> {
+        self.get(name)?.batch(name, session, statements).await
     }
 }
 
@@ -129,6 +174,72 @@ impl sql_sync::HostDatabase for DbImpl {
     async fn drop(&mut self, _db: Resource<Database>) -> wasmtime::Result<()> {
         Ok(())
     }
+}
+
+/// PostgreSQL built-in types: (OID, array OID, `pg_type.typname`), from `pg_type.dat` (REL_17_STABLE).
+const BUILTIN_TYPES: &[(u32, u32, &str)] = &[
+    (16, 1000, "bool"),
+    (17, 1001, "bytea"),
+    (18, 1002, "char"),
+    (19, 1003, "name"),
+    (20, 1016, "int8"),
+    (21, 1005, "int2"),
+    (23, 1007, "int4"),
+    (25, 1009, "text"),
+    (26, 1028, "oid"),
+    (114, 199, "json"),
+    (142, 143, "xml"),
+    (600, 1017, "point"),
+    (601, 1018, "lseg"),
+    (602, 1019, "path"),
+    (603, 1020, "box"),
+    (604, 1027, "polygon"),
+    (628, 629, "line"),
+    (650, 651, "cidr"),
+    (700, 1021, "float4"),
+    (701, 1022, "float8"),
+    (718, 719, "circle"),
+    (774, 775, "macaddr8"),
+    (790, 791, "money"),
+    (829, 1040, "macaddr"),
+    (869, 1041, "inet"),
+    (1042, 1014, "bpchar"),
+    (1043, 1015, "varchar"),
+    (1082, 1182, "date"),
+    (1083, 1183, "time"),
+    (1114, 1115, "timestamp"),
+    (1184, 1185, "timestamptz"),
+    (1186, 1187, "interval"),
+    (1266, 1270, "timetz"),
+    (1560, 1561, "bit"),
+    (1562, 1563, "varbit"),
+    (1700, 1231, "numeric"),
+    (2950, 2951, "uuid"),
+    (3220, 3221, "pg_lsn"),
+    (3614, 3643, "tsvector"),
+    (3615, 3645, "tsquery"),
+    (3802, 3807, "jsonb"),
+    (3904, 3905, "int4range"),
+    (3906, 3907, "numrange"),
+    (3908, 3909, "tsrange"),
+    (3910, 3911, "tstzrange"),
+    (3912, 3913, "daterange"),
+    (3926, 3927, "int8range"),
+    (4072, 4073, "jsonpath"),
+];
+
+/// PostgreSQL's name for a built-in type OID; arrays as `<element>[]`. Empty for OIDs it does not
+/// know (user types such as enums and domains, extensions). Every PostgreSQL backend names columns
+/// the same way; one that knows the type's name (the native one) falls back to it.
+pub fn type_name(oid: u32) -> String {
+    BUILTIN_TYPES
+        .iter()
+        .find_map(|&(scalar, array, name)| {
+            (oid == scalar)
+                .then(|| name.to_string())
+                .or_else(|| (oid == array).then(|| format!("{name}[]")))
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
