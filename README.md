@@ -115,7 +115,7 @@ fastedge-run http [OPTIONS] --port <PORT> --wasm <WASM>
 | `--kv-stores <NAME=URL>` | Key-value store: map a store name to a Redis URL (repeatable) |
 | `--geo` | Inject sample Gcore PoP geo headers into each request |
 | `-m <BYTES>` | Memory limit for the Wasm instance (default: 128 MB) |
-| `--max-duration <MS>` | Max execution time of the app's own code in milliseconds, in steps of 10 ms (default: 60 000 ms). Time spent waiting in a host call is bounded by this plus 30 s |
+| `--max-duration <MS>` | Time a request may take, in milliseconds from its start, in steps of 10 ms (default: 60 000 ms). Time spent waiting in a host call (an outbound request, a sleep) counts too. The limit is checked while the app's code runs: an app still waiting in a host call is stopped at this plus 30 s |
 | `--wasi-http <BOOL>` | App interface: `true` for `wasi:http/incoming-handler`, `false` for `gcore:fastedge/http-handler`. Optional: by default the interface the app exports is used (`wasi:http` first). When given, an app that does not export that interface fails the start |
 | `--dotenv [PATH]` | Load variables from dotenv files (see [Dotenv support](#dotenv-support)) |
 
