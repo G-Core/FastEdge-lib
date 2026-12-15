@@ -196,6 +196,28 @@ async fn wasi_http_timeout_is_a_532() {
     timeout_is_a_532(Interface::WasiHttp).await;
 }
 
+/// An app that spins without ever calling the host is stopped when its time is up: the epoch
+/// ticker of the service is what ends it.
+async fn busy_loop_is_a_532(interface: Interface) {
+    // 5 ticks: 50 ms.
+    let service = service(interface, |context| context.app.max_duration = 5);
+
+    let (status, headers, body) = call(&service, get("/loop", &[])).await;
+    assert_eq!(status.as_u16(), 532, "{body}");
+    assert_eq!(headers["x-cdn-internal-status"], "3010");
+    assert_eq!(body, "fastedge: Execution timeout");
+}
+
+#[tokio::test]
+async fn http_handler_busy_loop_is_a_532() {
+    busy_loop_is_a_532(Interface::HttpHandler).await;
+}
+
+#[tokio::test]
+async fn wasi_http_busy_loop_is_a_532() {
+    busy_loop_is_a_532(Interface::WasiHttp).await;
+}
+
 /// An app that outgrows `--mem-limit` is answered for with 531.
 async fn out_of_memory_is_a_531(interface: Interface) {
     let service = service(interface, |context| context.app.mem_limit = 16 << 20);

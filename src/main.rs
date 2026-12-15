@@ -21,7 +21,7 @@ use dotenv::{DotEnvInjector, EnvArgType};
 use http_backend::{Backend, SERVER_NAME_HEADER};
 use hyper_tls::HttpsConnector;
 use runtime::service::{Service, ServiceBuilder};
-use runtime::{CachedGraphRegistry, WasmConfig};
+use runtime::{CachedGraphRegistry, DEFAULT_EPOCH_TICK_INTERVAL, WasmConfig};
 use smol_str::{SmolStr, ToSmolStr};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -88,6 +88,9 @@ struct HttpRunArgs {
     #[arg(long, value_parser = parse_key_value::< SmolStr, SmolStr >)]
     kv_stores: Option<Vec<(SmolStr, SmolStr)>>,
 }
+
+/// Execution budget of the app when `--max-duration` is not given.
+const DEFAULT_MAX_DURATION_MS: u64 = 60_000;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -171,7 +174,9 @@ async fn main() -> anyhow::Result<()> {
                 .collect();
 
             let cli_app = App {
-                max_duration: run.max_duration.map(|m| m / 10).unwrap_or(60000),
+                // In epoch ticks.
+                max_duration: run.max_duration.unwrap_or(DEFAULT_MAX_DURATION_MS)
+                    / DEFAULT_EPOCH_TICK_INTERVAL,
                 mem_limit: run.mem_limit.unwrap_or((128 * MB) as usize),
                 env,
                 rsp_headers,

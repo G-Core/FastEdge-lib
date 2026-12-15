@@ -21,10 +21,11 @@ use hyper_util::rt::TokioIo;
 use runtime::service::Service;
 use runtime::store::HasStats;
 use runtime::util::stats::StatsVisitor;
-use runtime::{BackendRequest, WasmEngine, WasmEngineBuilder};
+use runtime::{BackendRequest, DEFAULT_EPOCH_TICK_INTERVAL, WasmEngine, WasmEngineBuilder};
 use smol_str::ToSmolStr;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::time::error::Elapsed;
 use tracing::Instrument;
@@ -69,6 +70,7 @@ impl Service for HttpService {
     /// Compiles the app, so an unusable binary fails the start and not the first request.
     fn new(engine: WasmEngine<State>, context: Context) -> Result<Self> {
         let executor = context.make_executor(&engine)?;
+        spawn_epoch_ticker(context.engine.weak());
         Ok(Self { context, executor })
     }
 
@@ -190,6 +192,23 @@ impl HttpService {
                 }
             })
     }
+}
+
+/// Advances the engine's epoch every tick, for as long as the engine lives. The execution budget
+/// of the app (`--max-duration`) is counted in these ticks: without them an app that never
+/// yields to the host would run forever.
+fn spawn_epoch_ticker(engine: wasmtime::EngineWeak) {
+    let tick = Duration::from_millis(DEFAULT_EPOCH_TICK_INTERVAL);
+    // A thread, not a task: it must keep ticking while the app holds the runtime's threads.
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(tick);
+            let Some(engine) = engine.upgrade() else {
+                break;
+            };
+            engine.increment_epoch();
+        }
+    });
 }
 
 /// HTTP status, `X-CDN-Internal-Status` and message the edge answers a failed execution with.

@@ -3,6 +3,7 @@
 //! * `/headers` — 200, the request headers as `name: value` lines
 //! * `/fetch`   — GET the URL in the `x-fetch-url` header, answer with the origin's status and body
 //! * `/sleep`   — sleep past any execution budget
+//! * `/loop`    — spin past any execution budget, without a host call
 //! * `/alloc`   — allocate past any memory limit
 //! * else       — 200 `ok`
 
@@ -32,6 +33,11 @@ impl Guest for App {
         } else if path.ends_with("/sleep") {
             std::thread::sleep(std::time::Duration::from_secs(3600));
             respond(200, b"woke up".to_vec())
+        } else if path.ends_with("/loop") {
+            let mut n = 0u64;
+            loop {
+                n = std::hint::black_box(n.wrapping_add(1));
+            }
         } else if path.ends_with("/alloc") {
             let mut hog: Vec<Vec<u8>> = Vec::new();
             loop {
