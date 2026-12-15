@@ -2821,7 +2821,6 @@ dependencies = [
  "smol_str",
  "tempfile",
  "tokio",
- "tokio-util",
  "tracing",
  "utils",
  "wasi-nn-candle",

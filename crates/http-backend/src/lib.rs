@@ -1,12 +1,11 @@
 //! Outbound HTTP for apps (`gcore:fastedge/http-client`).
 //!
-//! This crate holds what every embedder shares — the outbound-request log and statistics
-//! traits ([`access_log`], [`stats`]) and the wire plumbing ([`request_builder`], [`send`]) —
+//! This crate holds what every embedder shares — the outbound-request statistics trait
+//! ([`stats`]) and the wire plumbing ([`request_builder`], [`send`]) —
 //! and [`Backend`], the direct implementation `fastedge-run` uses: a request goes to the host
 //! the app named, as the app made it. The edge sends app requests through its own backend
 //! proxy instead; that implementation is not part of this repository.
 
-pub mod access_log;
 pub mod stats;
 
 use anyhow::Result;

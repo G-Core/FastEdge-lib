@@ -38,7 +38,7 @@ src/                 fastedge-run CLI binary: a local HTTP service (`src/http.rs
                      (`src/executor/`) for one app, with stub stores, secrets and statistics
 crates/runtime/      Wasmtime engine, WasmConfig, Data<T> store state, ProxyLimiter, pooling alloc
 crates/reactor/      `bindgen!` of the FastEdge WIT world (host-trait surface for guests)
-crates/http-backend/ Outbound HTTP for apps: the log/statistics traits and wire plumbing every embedder
+crates/http-backend/ Outbound HTTP for apps: the statistics trait and wire plumbing every embedder
                      shares, and the direct `Backend` of fastedge-run (the edge's proxy-routed one is not here)
 crates/cache/        cache-sync host functions, CacheBackend trait
 crates/key-value-store/  KV host functions (Redis-backed when feature `redis` is on)
@@ -76,7 +76,7 @@ developer observes — request/response headers, the error statuses below — in
 
 ## Crate features worth knowing
 
-- `runtime`: no metrics backend is compiled in. App-call outcomes are reported through the `runtime::util::metrics` sink (`set_sink`), and live-instance counts through the plain atomics in `runtime::instances` (`live` / `flush_peak`); embedders (e.g. the FastEdge server) export them however they like. With no sink installed, reporting is a no-op.
+- `runtime`: no metrics, statistics or access-log backend is compiled in, and it does not report app-call outcomes itself — that is the embedder's business. It exposes live-instance counts through the plain atomics in `runtime::instances` (`live` / `flush_peak`), the `StatsVisitor` a store reports into, and `BackendRequest::ext_request_observer`, a per-request callback for a completed outbound wasi-http request.
 - `key-value-store`: `redis` enables the Redis-backed implementation. `runtime` already turns this on; if you depend on `key-value-store` from elsewhere, opt in explicitly.
 - `cache`: no features yet — backend choice is at runtime via the `Arc<dyn CacheBackend>` injected into `Data<T>`.
 
