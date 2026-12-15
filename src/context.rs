@@ -1,3 +1,4 @@
+use crate::app::{App, KvStoreOption, SecretOption};
 use crate::executor::{Executor, HttpExecutor, WasiHttpExecutor};
 use crate::http::{Connector, State};
 use crate::key_value::CliStoreManager;
@@ -6,21 +7,17 @@ use crate::stores_service::StoresService;
 use http_backend::Backend;
 use http_backend::stats::ExtRequestStats;
 use key_value_store::ReadStats;
-use runtime::app::{KvStoreOption, SecretOption};
 use runtime::logger::{Console, Logger};
 use runtime::util::stats::{CdnPhase, StatsVisitor};
-use runtime::{
-    App, CachedGraphRegistry, ContextT, PreCompiledLoader, WasiVersion, WasmEngine,
-    componentize_if_necessary,
-};
+use runtime::{CachedGraphRegistry, ContextT, WasiVersion, WasmEngine, componentize_if_necessary};
 use secret::SecretStore;
 use smol_str::SmolStr;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use utils::{Dictionary, UserDiagStats};
+use wasmtime::Engine;
 use wasmtime::component::Component;
-use wasmtime::{Engine, Module};
 
 /// Test tool execution context
 #[derive(Clone)]
@@ -36,63 +33,13 @@ pub struct Context {
     pub(crate) graph_registry: CachedGraphRegistry,
 }
 
-impl PreCompiledLoader<u64> for Context {
-    fn load_component(&self, _id: u64) -> anyhow::Result<Component> {
-        let wasm_sample = componentize_if_necessary(&self.wasm_bytes)?;
-        Ok(Component::new(&self.engine, wasm_sample)?)
-    }
-
-    fn load_module(&self, _id: u64) -> anyhow::Result<Module> {
-        unreachable!("fastedge-run loads components only, not core wasm modules")
-    }
-}
-
 impl ContextT for Context {
-    fn make_logger(&self, _app_name: SmolStr, _wrk: &App) -> Logger {
-        let logger = Logger::default();
-        logger.with_appender(Console::default())
-    }
-
-    fn loader(&self) -> &dyn PreCompiledLoader<u64> {
-        self
-    }
-
     fn engine_ref(&self) -> &Engine {
         &self.engine
     }
 
     fn graph_registry(&self) -> CachedGraphRegistry {
         self.graph_registry.clone()
-    }
-
-    fn make_secret_store(&self, secrets: &Vec<SecretOption>) -> anyhow::Result<SecretStore> {
-        let mut secret_impl = SecretImpl::default();
-        for s in secrets {
-            secret_impl.insert(s.name.to_string(), s.secret_values.clone());
-        }
-        Ok(SecretStore::new(Arc::new(secret_impl)))
-    }
-
-    fn make_key_value_store(&self, stores: &Vec<KvStoreOption>) -> key_value_store::Builder {
-        let allowed_stores = stores
-            .iter()
-            .map(|s| (s.name.clone(), s.param.clone()))
-            .collect();
-        let manager = CliStoreManager {
-            stores: stores.clone(),
-            service: self.stores_service.clone(),
-        };
-        key_value_store::Builder::new(allowed_stores, Arc::new(manager))
-    }
-
-    fn new_stats_row(
-        &self,
-        _request_id: &SmolStr,
-        _app: &SmolStr,
-        _caller_ip: std::net::Ipv4Addr,
-        _cfg: &App,
-    ) -> Arc<dyn StatsVisitor> {
-        Arc::new(StatsStub)
     }
 }
 
@@ -108,9 +55,9 @@ impl Context {
 
         let env = app.env.iter().collect::<Vec<(&SmolStr, &SmolStr)>>();
 
-        let logger = self.make_logger(SmolStr::default(), app);
-        let secret_store = self.make_secret_store(app.secrets.as_ref())?;
-        let key_value_store = self.make_key_value_store(app.kv_stores.as_ref());
+        let logger = Logger::default().with_appender(Console::default());
+        let secret_store = self.make_secret_store(&app.secrets);
+        let key_value_store = self.make_key_value_store(&app.kv_stores);
 
         let store_builder = engine
             .store_builder(WasiVersion::Preview2)
@@ -124,7 +71,7 @@ impl Context {
             .dictionary(dictionary)
             .cache_backend(self.cache_backend.clone());
 
-        let component = self.loader().load_component(app.binary_id)?;
+        let component = Component::new(&self.engine, componentize_if_necessary(&self.wasm_bytes)?)?;
         let instance_pre = engine.component_instantiate_pre(&component)?;
         Ok(if self.wasi_http {
             Executor::WasiHttp(WasiHttpExecutor::new(
@@ -139,6 +86,28 @@ impl Context {
                 self.backend.clone(),
             ))
         })
+    }
+}
+
+impl Context {
+    fn make_secret_store(&self, secrets: &[SecretOption]) -> SecretStore {
+        let mut secret_impl = SecretImpl::default();
+        for s in secrets {
+            secret_impl.insert(s.name.to_string(), s.secret_values.clone());
+        }
+        SecretStore::new(Arc::new(secret_impl))
+    }
+
+    fn make_key_value_store(&self, stores: &[KvStoreOption]) -> key_value_store::Builder {
+        let allowed_stores = stores
+            .iter()
+            .map(|s| (s.name.clone(), s.param.clone()))
+            .collect();
+        let manager = CliStoreManager {
+            stores: stores.to_vec(),
+            service: self.stores_service.clone(),
+        };
+        key_value_store::Builder::new(allowed_stores, Arc::new(manager))
     }
 }
 

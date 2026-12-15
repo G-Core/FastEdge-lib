@@ -1,3 +1,4 @@
+mod app;
 mod cache;
 mod context;
 mod dotenv;
@@ -8,6 +9,7 @@ mod request_trace;
 mod secret;
 mod stores_service;
 
+use crate::app::{App, KvStoreOption};
 use crate::cache::{MemoryCacheBackend, ServiceCacheBackend};
 use crate::http::HttpService;
 use bytesize::MB;
@@ -16,9 +18,8 @@ use context::Context;
 use dotenv::{DotEnvInjector, EnvArgType};
 use http_backend::{Backend, SERVER_NAME_HEADER};
 use hyper_tls::HttpsConnector;
-use runtime::app::{CacheMode, KvStoreOption, Status};
 use runtime::service::{Service, ServiceBuilder};
-use runtime::{App, CachedGraphRegistry, WasmConfig};
+use runtime::{CachedGraphRegistry, WasmConfig};
 use smol_str::{SmolStr, ToSmolStr};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -164,33 +165,16 @@ async fn main() -> anyhow::Result<()> {
 
             let kv_stores = kv_stores
                 .into_iter()
-                .map(|(name, param)| KvStoreOption {
-                    param,
-                    name,
-                    prefix: Default::default(),
-                    cache_size: 0,
-                    cache_ttl: 0,
-                })
+                .map(|(name, param)| KvStoreOption { name, param })
                 .collect();
 
             let cli_app = App {
-                binary_id: 0,
                 max_duration: run.max_duration.map(|m| m / 10).unwrap_or(60000),
                 mem_limit: run.mem_limit.unwrap_or((128 * MB) as usize),
                 env,
                 rsp_headers,
-                log: Default::default(),
-                app_id: 0,
-                client_id: 0,
-                plan: SmolStr::new("cli"),
-                status: Status::Enabled,
-                debug_until: None,
                 secrets,
                 kv_stores,
-                plan_id: 0,
-                dbs: Default::default(),
-                cache_mode: CacheMode::Enabled,
-                qos: Default::default(),
             };
 
             let mut headers = dotenv_injector.merge_with_dotenv_variables(

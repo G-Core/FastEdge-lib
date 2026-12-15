@@ -426,7 +426,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -2816,8 +2815,6 @@ dependencies = [
  "moka",
  "rand 0.8.8",
  "secret",
- "serde",
- "serde_json",
  "smol_str",
  "tempfile",
  "tokio",

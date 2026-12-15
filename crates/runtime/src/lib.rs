@@ -1,7 +1,5 @@
-use crate::app::KvStoreOption;
 use crate::store::HasStats;
 use http_backend::stats::ExtStatsTimer;
-use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -26,7 +24,6 @@ use wasmtime::{
 };
 use wit_component::ComponentEncoder;
 
-pub mod app;
 pub mod instances;
 mod limiter;
 pub mod logger;
@@ -39,11 +36,8 @@ pub mod util;
 pub use registry::CachedGraphRegistry;
 pub use trace::new_traceparent;
 
-use crate::app::SecretOption;
 use crate::logger::Logger;
-use crate::util::stats::StatsVisitor;
 use anyhow::{anyhow, bail};
-pub use app::{App, Qos, SecretValue, SecretValues};
 use bytes::Bytes;
 use http::request::Parts;
 use http::{HeaderName, Request, Response, header};
@@ -665,16 +659,8 @@ impl<T> Deref for WasmEngine<T> {
     }
 }
 
-pub trait PreCompiledLoader<K> {
-    fn load_component(&self, id: K) -> anyhow::Result<Component>;
-    fn load_module(&self, id: K) -> anyhow::Result<Module>;
-}
-
+/// What [`service::ServiceBuilder`] needs to build a service's engine.
 pub trait ContextT {
-    fn make_logger(&self, app_name: SmolStr, wrk: &App) -> Logger;
-
-    fn loader(&self) -> &dyn PreCompiledLoader<u64>;
-
     fn engine_ref(&self) -> &Engine;
 
     /// The process-wide wasi-nn graph cache. Every engine built from this
@@ -682,49 +668,6 @@ pub trait ContextT {
     /// process rather than once per service. Return a clone of one long-lived
     /// instance, never a fresh registry per call.
     fn graph_registry(&self) -> crate::registry::CachedGraphRegistry;
-
-    fn make_secret_store(&self, secrets: &Vec<SecretOption>) -> anyhow::Result<SecretStore>;
-
-    fn make_key_value_store(&self, stores: &Vec<KvStoreOption>) -> key_value_store::Builder;
-
-    fn new_stats_row(
-        &self,
-        request_id: &SmolStr,
-        app: &SmolStr,
-        caller_ip: Ipv4Addr,
-        cfg: &App,
-    ) -> Arc<dyn StatsVisitor>;
-
-    /// Exact `User-Agent` value whose requests are not persisted to the stats
-    /// store (synthetic probes such as a security scanner). The comparison is
-    /// byte-exact and case-sensitive; `None` disables the filter.
-    fn stats_excluded_user_agent(&self) -> Option<&str> {
-        None
-    }
-}
-
-pub trait ExecutorCache {
-    /// Invalidate the cached executor for a single app.
-    fn remove(&self, name: &str) -> impl std::future::Future<Output = ()> + Send;
-    /// Invalidate all cached executors. Prefer per-app [`ExecutorCache::remove`]:
-    /// a full flush forces a cold start (load + instantiate) for every active
-    /// app on the next request, causing a latency burst.
-    fn remove_all(&self);
-}
-
-pub trait Router: Send + Sync {
-    fn lookup_by_name(&self, name: &str) -> impl std::future::Future<Output = Option<App>> + Send;
-    fn lookup_by_id(
-        &self,
-        id: u64,
-    ) -> impl std::future::Future<Output = Option<(SmolStr, App)>> + Send;
-
-    /// The app's admission tier, read on the request path before a handler is
-    /// spawned. Must be synchronous and cheap: no async lock, no `App` clone.
-    /// Unknown apps, and embedders that don't track tiers, get `Normal`.
-    fn qos_by_id(&self, _id: u64) -> Qos {
-        Qos::Normal
-    }
 }
 
 pub fn componentize_if_necessary<'a>(buffer: &'a [u8]) -> anyhow::Result<Cow<'a, [u8]>> {

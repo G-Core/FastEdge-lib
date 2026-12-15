@@ -48,7 +48,7 @@ crates/utils/        Dictionary host functions
 
 ### The host-state hub: `runtime::Data<T>`
 
-Every Wasmtime `Store` holds a `Data<T>` (in `crates/runtime/src/lib.rs`). It bundles **every** host capability the guest can call: `WasiCtx` (Preview1 *or* Preview2 — the `Wasi` enum), `WasiHttpCtx`, `WasiNnCtx`, `SecretStore`, `key_value_store::StoreImpl`, `Dictionary`, `Utils`, and `cache::CacheImpl`. `T` is whatever per-request payload the embedder threads through (e.g. `HttpState`). Adding a new host interface means: write the WIT, add a field to `Data<T>`, register it in the linker in `runtime::WasmEngineBuilder`, and surface a constructor option on the appropriate trait (`ContextT` or `App`).
+Every Wasmtime `Store` holds a `Data<T>` (in `crates/runtime/src/lib.rs`). It bundles **every** host capability the guest can call: `WasiCtx` (Preview1 *or* Preview2 — the `Wasi` enum), `WasiHttpCtx`, `WasiNnCtx`, `SecretStore`, `key_value_store::StoreImpl`, `Dictionary`, `Utils`, and `cache::CacheImpl`. `T` is whatever per-request payload the embedder threads through (e.g. `HttpState`). Adding a new host interface means: write the WIT, add a field to `Data<T>`, register it in the linker in `runtime::WasmEngineBuilder`, and set it on the `StoreBuilder` where the embedder makes its executors (`Context::make_executor` in the CLI). `runtime::ContextT` is only the engine and the wasi-nn graph registry; the app's config type is the embedder's (`src/app.rs` here).
 
 ### Two parallel WASI worlds
 
