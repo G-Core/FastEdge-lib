@@ -1,4 +1,4 @@
-use crate::executor::Executor;
+use crate::executor::{Executor, HttpExecutor, WasiHttpExecutor};
 use crate::http::{Connector, State};
 use crate::key_value::CliStoreManager;
 use crate::secret::SecretImpl;
@@ -131,12 +131,19 @@ impl Context {
 
         let component = self.loader().load_component(app.binary_id)?;
         let instance_pre = engine.component_instantiate_pre(&component)?;
-        Ok(Executor::new(
-            instance_pre,
-            store_builder,
-            self.backend(),
-            self.wasi_http,
-        ))
+        Ok(if self.wasi_http {
+            Executor::WasiHttp(WasiHttpExecutor::new(
+                instance_pre,
+                store_builder,
+                self.backend(),
+            ))
+        } else {
+            Executor::Http(HttpExecutor::new(
+                instance_pre,
+                store_builder,
+                self.backend(),
+            ))
+        })
     }
 }
 

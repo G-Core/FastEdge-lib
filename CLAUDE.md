@@ -34,8 +34,8 @@ cargo run --bin fastedge-run -- http --port 8080 --wasm ./my_app.wasm
 The workspace is a layered Wasm execution stack. Top to bottom:
 
 ```
-src/                 fastedge-run CLI binary: a local HTTP service (`src/http.rs`) and executor
-                     (`src/executor.rs`) for one app, with stub stores, secrets and statistics
+src/                 fastedge-run CLI binary: a local HTTP service (`src/http.rs`) and executors
+                     (`src/executor/`) for one app, with stub stores, secrets and statistics
 crates/runtime/      Wasmtime engine, WasmConfig, Data<T> store state, ProxyLimiter, pooling alloc
 crates/reactor/      `bindgen!` of the FastEdge WIT world (host-trait surface for guests)
 crates/http-backend/ Outbound HTTP client used by guest WASI-HTTP requests
@@ -55,11 +55,11 @@ Every Wasmtime `Store` holds a `Data<T>` (in `crates/runtime/src/lib.rs`). It bu
 
 ### Executor selection
 
-`src/executor.rs` (`Executor`) runs a request through one of two guest exports:
-- the FastEdge `gcore:fastedge/http-handler` WIT export (default), or
-- standard `wasi:http/incoming-handler` (`--wasi-http true`).
+`src/executor/` has two executors, laid out like the edge's HTTP service:
+- `HttpExecutor` (`http.rs`) — the FastEdge `gcore:fastedge/http-handler` WIT export (default).
+- `WasiHttpExecutor` (`wasi_http.rs`) — standard `wasi:http/incoming-handler` (`--wasi-http true`).
 
-It is built once, at start (`Context::make_executor`), and cloned per request.
+`Context::make_executor` picks one at start, as an `Executor` enum that is cloned per request.
 
 The edge's HTTP service (app routing, statistics, access log, outbound-request rewriting) is not
 in this repository: `fastedge-run` has its own small service for one app. Keep what an app
