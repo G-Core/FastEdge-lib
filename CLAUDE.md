@@ -38,7 +38,8 @@ src/                 fastedge-run CLI binary: a local HTTP service (`src/http.rs
                      (`src/executor/`) for one app, with stub stores, secrets and statistics
 crates/runtime/      Wasmtime engine, WasmConfig, Data<T> store state, ProxyLimiter, pooling alloc
 crates/reactor/      `bindgen!` of the FastEdge WIT world (host-trait surface for guests)
-crates/http-backend/ Outbound HTTP client used by guest WASI-HTTP requests
+crates/http-backend/ Outbound HTTP for apps: the log/statistics traits and wire plumbing every embedder
+                     shares, and the direct `Backend` of fastedge-run (the edge's proxy-routed one is not here)
 crates/cache/        cache-sync host functions, CacheBackend trait
 crates/key-value-store/  KV host functions (Redis-backed when feature `redis` is on)
 crates/secret/       Secret variable host functions

@@ -48,14 +48,9 @@ impl PreCompiledLoader<u64> for Context {
 }
 
 impl ContextT for Context {
-    type BackendConnector = Connector;
     fn make_logger(&self, _app_name: SmolStr, _wrk: &App) -> Logger {
         let logger = Logger::default();
         logger.with_appender(Console::default())
-    }
-
-    fn backend(&self) -> Backend<Connector> {
-        self.backend.to_owned()
     }
 
     fn loader(&self) -> &dyn PreCompiledLoader<u64> {
@@ -135,13 +130,13 @@ impl Context {
             Executor::WasiHttp(WasiHttpExecutor::new(
                 instance_pre,
                 store_builder,
-                self.backend(),
+                self.backend.clone(),
             ))
         } else {
             Executor::Http(HttpExecutor::new(
                 instance_pre,
                 store_builder,
-                self.backend(),
+                self.backend.clone(),
             ))
         })
     }

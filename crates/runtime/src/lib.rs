@@ -19,7 +19,6 @@ use wasmtime_wasi_http::{
 use wasmtime_wasi_io::IoView;
 
 use crate::store::StoreBuilder;
-use http_backend::Backend;
 use limiter::ProxyLimiter;
 use wasmtime::component::Component;
 use wasmtime::{
@@ -696,11 +695,7 @@ pub trait PreCompiledLoader<K> {
 }
 
 pub trait ContextT {
-    type BackendConnector: 'static;
-
     fn make_logger(&self, app_name: SmolStr, wrk: &App) -> Logger;
-
-    fn backend(&self) -> Backend<Self::BackendConnector>;
 
     fn loader(&self) -> &dyn PreCompiledLoader<u64>;
 

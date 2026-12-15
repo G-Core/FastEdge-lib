@@ -74,12 +74,7 @@ fn request_store(
     }
 
     let mut http_backend = backend.clone();
-    if let Some(traceparent) = header_str(headers, TRACEPARENT.as_str()) {
-        http_backend.set_traceparent(traceparent.into());
-    }
-    http_backend
-        .propagate_headers(headers.clone())
-        .context("propagate headers")?;
+    http_backend.propagate_headers(headers.clone());
 
     store_builder
         .clone()

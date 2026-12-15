@@ -14,9 +14,8 @@ use bytesize::MB;
 use clap::{Args, Parser, Subcommand};
 use context::Context;
 use dotenv::{DotEnvInjector, EnvArgType};
-use http_backend::{Backend, BackendStrategy, SERVER_NAME_HEADER};
+use http_backend::{Backend, SERVER_NAME_HEADER};
 use hyper_tls::HttpsConnector;
-use hyper_util::client::legacy::connect::HttpConnector;
 use runtime::app::{CacheMode, KvStoreOption, Status};
 use runtime::service::{Service, ServiceBuilder};
 use runtime::{App, CachedGraphRegistry, WasmConfig};
@@ -113,18 +112,13 @@ async fn main() -> anyhow::Result<()> {
         Commands::Http(run) => {
             let wasm_bytes = tokio::fs::read(&run.wasm).await?;
 
-            let backend_connector = HttpsConnector::new();
-            let mut builder =
-                Backend::<HttpsConnector<HttpConnector>>::builder(BackendStrategy::Direct);
-
-            builder.propagate_headers_names(
+            let backend = Backend::new(
+                HttpsConnector::new(),
                 run.propagate_headers
                     .into_iter()
                     .filter_map(|h| h.parse().ok())
                     .collect(),
             );
-
-            let backend = builder.hostname("localhost").build(backend_connector);
 
             let has_dotenv_flag = run.dotenv.is_some();
 
