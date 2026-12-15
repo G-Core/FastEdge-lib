@@ -3,6 +3,8 @@ mod cache;
 mod context;
 mod dotenv;
 mod executor;
+#[cfg(test)]
+mod guest_tests;
 mod http;
 mod key_value;
 mod request_trace;

@@ -124,7 +124,10 @@ impl Service for HttpService {
 }
 
 impl HttpService {
-    async fn handle<B>(&self, mut request: Request<B>) -> Result<Response<HyperOutgoingBody>>
+    pub(crate) async fn handle<B>(
+        &self,
+        mut request: Request<B>,
+    ) -> Result<Response<HyperOutgoingBody>>
     where
         B: BodyExt + Send,
         <B as Body>::Data: Send,
