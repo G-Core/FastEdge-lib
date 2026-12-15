@@ -275,6 +275,18 @@ where
         fe::key_value::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.key_value_store)?;
         fe::utils::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.utils)?;
         fe::cache_sync::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.cache)?;
+        reactor::gcore::db::sql_types::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        reactor::gcore::db::sql_sync::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        reactor::gcore::db::kv_types::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        reactor::gcore::db::kv_sync::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        reactor::gcore::db::sql::add_to_linker::<_, db::DbAsyncData>(linker, |data| db::DbAsync {
+            db: &mut data.db,
+            table: &mut data.table,
+        })?;
+        reactor::gcore::db::kv::add_to_linker::<_, db::DbAsyncData>(linker, |data| db::DbAsync {
+            db: &mut data.db,
+            table: &mut data.table,
+        })?;
 
         Ok(())
     }

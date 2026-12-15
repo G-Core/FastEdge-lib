@@ -27,6 +27,7 @@ bytesize = { workspace = true }
 http-backend = { path = "../http-backend" }
 key-value-store = { path = "../key-value-store", features = ["redis"] }
 cache = { path = "../cache" }
+db = { path = "../db" }
 utils = { path = "../utils" }
 secret = { path = "../secret" }
 async-trait = "0.1"

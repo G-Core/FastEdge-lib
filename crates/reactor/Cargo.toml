@@ -8,3 +8,4 @@ description = "Main reactor module with world exports and all generated bindgen 
 
 [dependencies]
 wasmtime = { workspace = true, features = ["component-model"] }
+wasmtime-wasi-io = { workspace = true }

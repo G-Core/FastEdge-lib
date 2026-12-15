@@ -138,6 +138,8 @@ pub struct StoreBuilder {
     key_value_store: key_value_store::Builder,
     dictionary: Dictionary,
     cache_backend: Option<Arc<dyn cache::CacheBackend>>,
+    sql_backend: Option<Arc<dyn db::sql::SqlBackend>>,
+    kv_backend: Option<Arc<dyn db::kv::KvBackend>>,
     epoch_pause_ms: Option<Arc<AtomicU64>>,
     epoch_exclude_http_wait: bool,
     max_external_duration_ms: u64,
@@ -164,6 +166,8 @@ impl StoreBuilder {
             key_value_store: key_value_store::Builder::default(),
             dictionary: Default::default(),
             cache_backend: None,
+            sql_backend: None,
+            kv_backend: None,
             epoch_pause_ms: None,
             epoch_exclude_http_wait: false,
             max_external_duration_ms: DEFAULT_MAX_EXTERNAL_DURATION_MS,
@@ -246,6 +250,24 @@ impl StoreBuilder {
     pub fn cache_backend(self, cache_backend: Arc<dyn cache::CacheBackend>) -> Self {
         Self {
             cache_backend: Some(cache_backend),
+            ..self
+        }
+    }
+
+    /// Set the `gcore:db` SQL backend. If not set, every binding is unknown
+    /// (see [`db::sql::NoSqlBackend`]).
+    pub fn sql_backend(self, sql_backend: Arc<dyn db::sql::SqlBackend>) -> Self {
+        Self {
+            sql_backend: Some(sql_backend),
+            ..self
+        }
+    }
+
+    /// Set the `gcore:db` KV backend. If not set, every binding is unknown
+    /// (see [`db::kv::NoKvBackend`]).
+    pub fn kv_backend(self, kv_backend: Arc<dyn db::kv::KvBackend>) -> Self {
+        Self {
+            kv_backend: Some(kv_backend),
             ..self
         }
     }
@@ -387,6 +409,13 @@ impl StoreBuilder {
                 table,
                 logger,
                 http: WasiHttpCtx::new(),
+                db: db::DbImpl::new(
+                    self.sql_backend
+                        .unwrap_or_else(|| Arc::new(db::sql::NoSqlBackend)),
+                    self.kv_backend
+                        .unwrap_or_else(|| Arc::new(db::kv::NoKvBackend)),
+                    self.epoch_exclude_http_wait.then(|| epoch_pause_ms.clone()),
+                ),
                 secret_store: self.secret_store,
                 key_value_store,
                 dictionary: self.dictionary,

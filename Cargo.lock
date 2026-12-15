@@ -826,6 +826,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "db"
+version = "0.23.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "reactor",
+ "secret",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wasmtime",
+ "wasmtime-wasi-io",
+]
+
+[[package]]
 name = "debugid"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1090,6 +1105,7 @@ dependencies = [
  "bytesize",
  "cache",
  "clap",
+ "db",
  "http",
  "http-backend",
  "http-body-util",
@@ -1600,6 +1616,7 @@ dependencies = [
  "bytes",
  "cache",
  "claims",
+ "db",
  "http",
  "http-backend",
  "http-body-util",
@@ -2767,6 +2784,7 @@ name = "reactor"
 version = "0.23.0"
 dependencies = [
  "wasmtime",
+ "wasmtime-wasi-io",
 ]
 
 [[package]]
@@ -2894,6 +2912,7 @@ dependencies = [
  "cache",
  "chrono",
  "claims",
+ "db",
  "http",
  "http-backend",
  "http-body",

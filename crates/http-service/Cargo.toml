@@ -21,6 +21,7 @@ tracing = { workspace = true }
 smol_str = { workspace = true }
 reactor = { path = "../reactor" }
 runtime = { path = "../runtime" }
+db = { path = "../db" }
 http-backend = { path = "../http-backend" }
 utils = { path = "../utils" }
 secret = { path = "../secret" }
