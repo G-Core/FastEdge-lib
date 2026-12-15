@@ -121,6 +121,20 @@ impl Service for HttpService {
         fe::key_value::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.key_value_store)?;
         fe::utils::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.utils)?;
         fe::cache_sync::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.cache)?;
+
+        use reactor::gcore::db as gdb;
+        gdb::sql_types::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        gdb::sql_sync::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        gdb::kv_types::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        gdb::kv_sync::add_to_linker::<_, HasSelf<_>>(linker, |data| &mut data.db)?;
+        gdb::sql::add_to_linker::<_, db::DbAsyncData>(linker, |data| db::DbAsync {
+            db: &mut data.db,
+            table: &mut data.table,
+        })?;
+        gdb::kv::add_to_linker::<_, db::DbAsyncData>(linker, |data| db::DbAsync {
+            db: &mut data.db,
+            table: &mut data.table,
+        })?;
         Ok(())
     }
 }
