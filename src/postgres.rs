@@ -200,7 +200,8 @@ async fn run(
             .collect::<Result<Vec<_>, _>>()?;
         rows.push(values);
     }
-    let row_count = stream.rows_affected().unwrap_or(rows.len() as u64);
+    // The driver counts 0 for a command tag without a count (`SHOW`, `EXPLAIN`), rows or not.
+    let row_count = stream.rows_affected().unwrap_or(0).max(rows.len() as u64);
     Ok(QueryResult {
         columns,
         rows,
@@ -209,7 +210,8 @@ async fn run(
 }
 
 /// The connection is shared by every request: a transaction opened by one statement would carry
-/// over into the next request's calls. `batch` is the transaction.
+/// over into the next request's calls, and one ended inside `batch` would leave the rest of the
+/// batch outside it. `batch` is the transaction.
 fn refuse_transaction_control(sql: &str) -> Result<(), Error> {
     const CONTROL: &[&str] = &[
         "begin",
@@ -221,18 +223,67 @@ fn refuse_transaction_control(sql: &str) -> Result<(), Error> {
         "savepoint",
         "release",
     ];
-    let first = sql
-        .trim_start()
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or_default();
-    if CONTROL.iter().any(|w| first.eq_ignore_ascii_case(w)) {
+    let mut words = keywords(sql);
+    let first = words.next().unwrap_or_default();
+    let refused = CONTROL.iter().any(|w| first.eq_ignore_ascii_case(w))
+        // Plain `PREPARE name AS ...` is a statement like any other.
+        || (first.eq_ignore_ascii_case("prepare")
+            && words
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("transaction")));
+    if refused {
         return Err(query_error(
             Some("0A000"),
             "transaction control is not supported: use batch for a transaction",
         ));
     }
     Ok(())
+}
+
+/// The leading words of `sql`, past whitespace, empty statements (`;`), `--` comments and
+/// `/* */` comments, which nest in PostgreSQL.
+fn keywords(sql: &str) -> impl Iterator<Item = &str> {
+    let mut rest = sql;
+    std::iter::from_fn(move || {
+        loop {
+            rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+            if let Some(comment) = rest.strip_prefix("--") {
+                rest = comment.split_once('\n').map_or("", |(_, after)| after);
+            } else if rest.starts_with("/*") {
+                let mut depth = 0usize;
+                let mut i = 0;
+                let bytes = rest.as_bytes();
+                while i < bytes.len() {
+                    match &bytes[i..(i + 2).min(bytes.len())] {
+                        b"/*" => {
+                            depth += 1;
+                            i += 2;
+                        }
+                        b"*/" => {
+                            depth -= 1;
+                            i += 2;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => i += 1,
+                    }
+                }
+                rest = &rest[i..];
+            } else {
+                break;
+            }
+        }
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        if end == 0 {
+            return None;
+        }
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        Some(word)
+    })
 }
 
 fn query_error(code: Option<&str>, message: &str) -> Error {
@@ -551,6 +602,17 @@ mod tests {
         assert!(refuse_transaction_control("commit;").is_err());
         assert!(refuse_transaction_control("select 1").is_ok());
         assert!(refuse_transaction_control("beginning").is_ok());
+        assert!(refuse_transaction_control("/* trace */ BEGIN").is_err());
+        assert!(refuse_transaction_control("/* a /* nested */ b */ commit").is_err());
+        assert!(refuse_transaction_control("-- trace\nCOMMIT").is_err());
+        assert!(refuse_transaction_control(" ; ;BEGIN").is_err());
+        assert!(refuse_transaction_control("PREPARE TRANSACTION 'x'").is_err());
+        assert!(refuse_transaction_control("prepare /* c */ transaction 'x'").is_err());
+        assert!(refuse_transaction_control("prepare q as select 1").is_ok());
+        assert!(refuse_transaction_control("/* begin */ select 1").is_ok());
+        assert!(refuse_transaction_control("-- begin\nselect 1").is_ok());
+        assert!(refuse_transaction_control("/* unterminated").is_ok());
+        assert!(refuse_transaction_control("").is_ok());
     }
 
     #[test]
