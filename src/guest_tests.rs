@@ -78,6 +78,7 @@ fn try_service(
         },
         wasi_http: None,
         cache_backend: Arc::new(MemoryCacheBackend::new()),
+        sql_backends: vec![],
         stores_service: None,
         graph_registry: CachedGraphRegistry::new(),
     };

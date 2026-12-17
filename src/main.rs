@@ -7,6 +7,7 @@ mod executor;
 mod guest_tests;
 mod http;
 mod key_value;
+mod postgres;
 mod request_trace;
 mod secret;
 mod stores_service;
@@ -14,6 +15,7 @@ mod stores_service;
 use crate::app::{App, KvStoreOption};
 use crate::cache::{MemoryCacheBackend, ServiceCacheBackend};
 use crate::http::HttpService;
+use anyhow::Context as _;
 use bytesize::MB;
 use clap::{Args, Parser, Subcommand};
 use context::Context;
@@ -88,6 +90,10 @@ struct HttpRunArgs {
     /// key-value store redis url list (ex: --kv-stores myredis=redis://localhost)
     #[arg(long, value_parser = parse_key_value::< SmolStr, SmolStr >)]
     kv_stores: Option<Vec<(SmolStr, SmolStr)>>,
+    /// `gcore:db/sql` database list: binding name and PostgreSQL connection string
+    /// (ex: --dbs mydb=postgres://user:password@localhost/app)
+    #[arg(long, value_parser = parse_key_value::< SmolStr, SmolStr >)]
+    dbs: Option<Vec<(SmolStr, SmolStr)>>,
 }
 
 /// Execution budget of the app when `--max-duration` is not given.
@@ -174,6 +180,13 @@ async fn main() -> anyhow::Result<()> {
                 .map(|(name, param)| KvStoreOption { name, param })
                 .collect();
 
+            let mut sql_backends: Vec<(String, Arc<dyn db::sql::SqlBackend>)> = vec![];
+            for (name, url) in run.dbs.unwrap_or_default() {
+                let backend = postgres::PostgresBackend::new(&url)
+                    .with_context(|| format!("--dbs {name}"))?;
+                sql_backends.push((name.to_string(), Arc::new(backend)));
+            }
+
             let cli_app = App {
                 // In epoch ticks.
                 max_duration: run.max_duration.unwrap_or(DEFAULT_MAX_DURATION_MS)
@@ -212,6 +225,7 @@ async fn main() -> anyhow::Result<()> {
                 cache_backend,
                 stores_service,
                 graph_registry: CachedGraphRegistry::new(),
+                sql_backends,
             };
 
             let http: HttpService = ServiceBuilder::new(context).build()?;

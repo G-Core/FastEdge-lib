@@ -34,6 +34,8 @@ pub struct Context {
     pub(crate) cache_backend: Arc<dyn cache::CacheBackend>,
     pub(crate) stores_service: Option<Arc<StoresService>>,
     pub(crate) graph_registry: CachedGraphRegistry,
+    /// `--dbs`: one backend per binding, shared by every request (and its connection with them).
+    pub(crate) sql_backends: Vec<(String, Arc<dyn db::sql::SqlBackend>)>,
 }
 
 impl ContextT for Context {
@@ -76,7 +78,8 @@ impl Context {
             .secret_store(secret_store)
             .key_value_store(key_value_store)
             .dictionary(dictionary)
-            .cache_backend(self.cache_backend.clone());
+            .cache_backend(self.cache_backend.clone())
+            .sql_backends(self.sql_backends.clone());
 
         let component = Component::new(&self.engine, componentize_if_necessary(&self.wasm_bytes)?)?;
         let instance_pre = engine.component_instantiate_pre(&component)?;
