@@ -1,8 +1,5 @@
-use crate::app::KvStoreOption;
 use crate::store::HasStats;
-use http_backend::access_log::ExtRequestLogHandle;
 use http_backend::stats::ExtStatsTimer;
-use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -19,7 +16,6 @@ use wasmtime_wasi_http::{
 use wasmtime_wasi_io::IoView;
 
 use crate::store::StoreBuilder;
-use http_backend::Backend;
 use limiter::ProxyLimiter;
 use wasmtime::component::Component;
 use wasmtime::{
@@ -28,27 +24,20 @@ use wasmtime::{
 };
 use wit_component::ComponentEncoder;
 
-pub mod access_log;
-pub mod app;
 pub mod instances;
 mod limiter;
 pub mod logger;
 mod registry;
 pub mod service;
 pub mod store;
-pub mod stub;
 pub mod trace;
 pub mod util;
 
 pub use registry::CachedGraphRegistry;
 pub use trace::new_traceparent;
 
-use crate::access_log::{AccessLogSender, NoopAccessLogSender};
-use crate::app::SecretOption;
 use crate::logger::Logger;
-use crate::util::stats::StatsVisitor;
 use anyhow::{anyhow, bail};
-pub use app::{App, Qos, SecretValue, SecretValues};
 use bytes::Bytes;
 use http::request::Parts;
 use http::{HeaderName, Request, Response, header};
@@ -64,30 +53,6 @@ use wasmtime_wasi_nn::wit::WasiNnCtx;
 pub const DEFAULT_EPOCH_TICK_INTERVAL: u64 = 10;
 
 const PREVIEW1_ADAPTER: &[u8] = include_bytes!("adapters/wasi_snapshot_preview1.reactor.wasm");
-
-/// Outcome of one app call.
-///
-/// Reported as the `outcome` label of `fastedge_calls_total` (see the server's
-/// metrics sink) and, **as its discriminant**, as `fail_reason Int32` in the
-/// ClickHouse stats table. Variants are therefore append-only: never reorder
-/// or remove one.
-#[allow(non_camel_case_types)]
-#[derive(PartialEq, Copy, Clone, Debug)]
-pub enum AppResult {
-    SUCCESS,
-    UNKNOWN,
-    TIMEOUT,
-    OOM,
-    OTHER,
-    /// Request shed by admission control (server overloaded).
-    OVERLOADED,
-    /// Request rejected because the app is rate limited.
-    RATE_LIMITED,
-    /// Request rejected because the app is disabled or in draft.
-    DISABLED,
-    /// Request rejected because the app is suspended.
-    SUSPENDED,
-}
 
 pub type InstancePre<T> = wasmtime::component::InstancePre<Data<T>>;
 pub type ModuleInstancePre<T> = wasmtime::InstancePre<Data<T>>;
@@ -163,18 +128,24 @@ pub struct Data<T: 'static> {
     pub dictionary: Dictionary,
     pub utils: Utils,
     pub cache: cache::CacheImpl,
+    pub db: db::DbImpl,
     /// Counts this instance in `fastedge_wasm_instances_live` for as long as the store —
     /// and therefore its pooling-allocator slots — is alive. Held only for its `Drop`.
     _live_instance: crate::instances::LiveInstanceGuard,
 }
 
+/// Called once an outbound request of the app has completed, with its method, its original
+/// (not rewritten) URI, the response status — `0` when no response was received — and the
+/// time until the response headers.
+pub type ExtRequestObserver = Box<dyn FnOnce(&str, &str, u16, Duration) + Send>;
+
 pub trait BackendRequest {
     fn backend_request(&mut self, head: Parts) -> anyhow::Result<Parts>;
 
-    /// Snapshot the outbound-request access-log handle, if configured. Default
-    /// `None` (no outbound-request logging). Implemented by embedders that carry
-    /// a sink; used by the WASI-HTTP send path.
-    fn ext_request_log_handle(&self) -> Option<ExtRequestLogHandle> {
+    /// An observer for the outbound request about to be sent, called once with its outcome.
+    /// Default `None`. Embedders that log or meter outbound requests return one here; it is
+    /// taken before the request is rewritten by [`BackendRequest::backend_request`].
+    fn ext_request_observer(&self) -> Option<ExtRequestObserver> {
         None
     }
 }
@@ -389,13 +360,13 @@ impl<T: Send + BackendRequest + HasStats> WasiHttpHooks for HttpHooks<T> {
         // `backend_request` fails the whole call below instead.
         let _ = fut;
 
-        // Capture the outbound method/target and access-log handle before the
+        // Capture the outbound method/target and the embedder's observer before the
         // request is consumed. The URI here is the original external target,
         // before `backend_request` rewrites it to the internal backend
         // authority.
         let log_method = SmolStr::new(request.method().as_str());
         let log_uri = SmolStr::new(request.uri().to_string());
-        let log_handle = self.inner.ext_request_log_handle();
+        let observer = self.inner.ext_request_observer();
 
         let (head, body) = request.into_parts();
         let head = match self.inner.backend_request(head) {
@@ -441,14 +412,13 @@ impl<T: Send + BackendRequest + HasStats> WasiHttpHooks for HttpHooks<T> {
                 epoch_pause_ms.fetch_add(elapsed.as_millis() as u64, Ordering::Relaxed);
                 let _ = headers_at.set(Instant::now());
             }
-            // One access-log record per outbound request (status 0 = no response
-            // received, e.g. connection refused / timeout).
-            if let Some(handle) = log_handle {
+            // Status 0 = no response received, e.g. connection refused / timeout.
+            if let Some(observe) = observer {
                 let status = match &sent {
                     Ok((incoming, _)) => incoming.status().as_u16(),
                     Err(_) => 0,
                 };
-                handle.log(&log_method, &log_uri, status, elapsed);
+                observe(&log_method, &log_uri, status, elapsed);
             }
             let (response, io) = sent?;
             // The send-phase refund above stops at the response headers; the
@@ -689,20 +659,8 @@ impl<T> Deref for WasmEngine<T> {
     }
 }
 
-pub trait PreCompiledLoader<K> {
-    fn load_component(&self, id: K) -> anyhow::Result<Component>;
-    fn load_module(&self, id: K) -> anyhow::Result<Module>;
-}
-
+/// What [`service::ServiceBuilder`] needs to build a service's engine.
 pub trait ContextT {
-    type BackendConnector: 'static;
-
-    fn make_logger(&self, app_name: SmolStr, wrk: &App) -> Logger;
-
-    fn backend(&self) -> Backend<Self::BackendConnector>;
-
-    fn loader(&self) -> &dyn PreCompiledLoader<u64>;
-
     fn engine_ref(&self) -> &Engine;
 
     /// The process-wide wasi-nn graph cache. Every engine built from this
@@ -710,61 +668,6 @@ pub trait ContextT {
     /// process rather than once per service. Return a clone of one long-lived
     /// instance, never a fresh registry per call.
     fn graph_registry(&self) -> crate::registry::CachedGraphRegistry;
-
-    fn make_secret_store(&self, secrets: &Vec<SecretOption>) -> anyhow::Result<SecretStore>;
-
-    fn make_key_value_store(&self, stores: &Vec<KvStoreOption>) -> key_value_store::Builder;
-
-    fn new_stats_row(
-        &self,
-        request_id: &SmolStr,
-        app: &SmolStr,
-        caller_ip: Ipv4Addr,
-        cfg: &App,
-    ) -> Arc<dyn StatsVisitor>;
-
-    /// Exact `User-Agent` value whose requests are not persisted to the stats
-    /// store (synthetic probes such as a security scanner). The comparison is
-    /// byte-exact and case-sensitive; `None` disables the filter.
-    fn stats_excluded_user_agent(&self) -> Option<&str> {
-        None
-    }
-
-    /// Sink for the per-request system log (see [`access_log`]).
-    ///
-    /// Distinct from the guest application log produced by [`make_logger`].
-    /// Defaults to a no-op until a concrete appender (e.g. UDP syslog) is wired
-    /// in, so existing embedders need not implement it.
-    ///
-    /// [`make_logger`]: ContextT::make_logger
-    fn access_log_sender(&self) -> &dyn AccessLogSender {
-        static NOOP: NoopAccessLogSender = NoopAccessLogSender;
-        &NOOP
-    }
-}
-
-pub trait ExecutorCache {
-    /// Invalidate the cached executor for a single app.
-    fn remove(&self, name: &str) -> impl std::future::Future<Output = ()> + Send;
-    /// Invalidate all cached executors. Prefer per-app [`ExecutorCache::remove`]:
-    /// a full flush forces a cold start (load + instantiate) for every active
-    /// app on the next request, causing a latency burst.
-    fn remove_all(&self);
-}
-
-pub trait Router: Send + Sync {
-    fn lookup_by_name(&self, name: &str) -> impl std::future::Future<Output = Option<App>> + Send;
-    fn lookup_by_id(
-        &self,
-        id: u64,
-    ) -> impl std::future::Future<Output = Option<(SmolStr, App)>> + Send;
-
-    /// The app's admission tier, read on the request path before a handler is
-    /// spawned. Must be synchronous and cheap: no async lock, no `App` clone.
-    /// Unknown apps, and embedders that don't track tiers, get `Normal`.
-    fn qos_by_id(&self, _id: u64) -> Qos {
-        Qos::Normal
-    }
 }
 
 pub fn componentize_if_necessary<'a>(buffer: &'a [u8]) -> anyhow::Result<Cow<'a, [u8]>> {

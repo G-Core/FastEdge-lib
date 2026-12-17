@@ -1,25 +1,29 @@
+mod app;
 mod cache;
 mod context;
 mod dotenv;
 mod executor;
+#[cfg(test)]
+mod guest_tests;
+mod http;
 mod key_value;
+mod postgres;
 mod request_trace;
 mod secret;
 mod stores_service;
 
+use crate::app::{App, KvStoreOption};
 use crate::cache::{MemoryCacheBackend, ServiceCacheBackend};
-use crate::context::StatsStub;
+use crate::http::HttpService;
+use anyhow::Context as _;
 use bytesize::MB;
 use clap::{Args, Parser, Subcommand};
 use context::Context;
 use dotenv::{DotEnvInjector, EnvArgType};
-use http_backend::{Backend, BackendStrategy, SERVER_NAME_HEADER};
-use http_service::{HttpConfig, HttpService};
+use http_backend::{Backend, SERVER_NAME_HEADER};
 use hyper_tls::HttpsConnector;
-use hyper_util::client::legacy::connect::HttpConnector;
-use runtime::app::{CacheMode, KvStoreOption, Status};
 use runtime::service::{Service, ServiceBuilder};
-use runtime::{App, CachedGraphRegistry, WasmConfig};
+use runtime::{CachedGraphRegistry, DEFAULT_EPOCH_TICK_INTERVAL, WasmConfig};
 use smol_str::{SmolStr, ToSmolStr};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -70,7 +74,8 @@ struct HttpRunArgs {
     /// Limit execution duration
     #[arg(long)]
     max_duration: Option<u64>,
-    /// Enable WASI HTTP interface
+    /// App interface: `true` for `wasi:http/incoming-handler`, `false` for
+    /// `gcore:fastedge/http-handler`. Default: the one the app exports
     #[arg(long)]
     wasi_http: Option<bool>,
     /// Secret variable list
@@ -85,13 +90,20 @@ struct HttpRunArgs {
     /// key-value store redis url list (ex: --kv-stores myredis=redis://localhost)
     #[arg(long, value_parser = parse_key_value::< SmolStr, SmolStr >)]
     kv_stores: Option<Vec<(SmolStr, SmolStr)>>,
+    /// `gcore:db/sql` database list: binding name and PostgreSQL connection string
+    /// (ex: --dbs mydb=postgres://user:password@localhost/app)
+    #[arg(long, value_parser = parse_key_value::< SmolStr, SmolStr >)]
+    dbs: Option<Vec<(SmolStr, SmolStr)>>,
 }
+
+/// Execution budget of the app when `--max-duration` is not given.
+const DEFAULT_MAX_DURATION_MS: u64 = 60_000;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // All FastEdge crates log through `tracing`, so install a `tracing` subscriber
     // (not a `log`-only logger) and let `RUST_LOG` drive the filter, e.g.
-    // `RUST_LOG=info,http_service=debug`.
+    // `RUST_LOG=info,fastedge_run=debug`.
     // With a stores service, the traceparent layer also sees the engine's `http` request
     // spans (and nothing else), whatever `RUST_LOG` says, for the storage trace.
     let traceparent = std::env::var_os(stores_service::ENV).map(|_| {
@@ -105,8 +117,6 @@ async fn main() -> anyhow::Result<()> {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         ))
         .init();
-    #[cfg(target_family = "unix")]
-    let shutdown_coordinator = shellflip::ShutdownCoordinator::new();
     let args = Cli::parse();
     let config = WasmConfig::default();
     let engine = Engine::new(&config)?;
@@ -115,18 +125,13 @@ async fn main() -> anyhow::Result<()> {
         Commands::Http(run) => {
             let wasm_bytes = tokio::fs::read(&run.wasm).await?;
 
-            let backend_connector = HttpsConnector::new();
-            let mut builder =
-                Backend::<HttpsConnector<HttpConnector>>::builder(BackendStrategy::Direct);
-
-            builder.propagate_headers_names(
+            let backend = Backend::new(
+                HttpsConnector::new(),
                 run.propagate_headers
                     .into_iter()
                     .filter_map(|h| h.parse().ok())
                     .collect(),
             );
-
-            let backend = builder.hostname("localhost").build(backend_connector);
 
             let has_dotenv_flag = run.dotenv.is_some();
 
@@ -172,32 +177,25 @@ async fn main() -> anyhow::Result<()> {
 
             let kv_stores = kv_stores
                 .into_iter()
-                .map(|(name, param)| KvStoreOption {
-                    param,
-                    name,
-                    prefix: Default::default(),
-                    cache_size: 0,
-                    cache_ttl: 0,
-                })
+                .map(|(name, param)| KvStoreOption { name, param })
                 .collect();
 
+            let mut sql_backends: Vec<(String, Arc<dyn db::sql::SqlBackend>)> = vec![];
+            for (name, url) in run.dbs.unwrap_or_default() {
+                let backend = postgres::PostgresBackend::new(&url)
+                    .with_context(|| format!("--dbs {name}"))?;
+                sql_backends.push((name.to_string(), Arc::new(backend)));
+            }
+
             let cli_app = App {
-                binary_id: 0,
-                max_duration: run.max_duration.map(|m| m / 10).unwrap_or(60000),
+                // In epoch ticks.
+                max_duration: run.max_duration.unwrap_or(DEFAULT_MAX_DURATION_MS)
+                    / DEFAULT_EPOCH_TICK_INTERVAL,
                 mem_limit: run.mem_limit.unwrap_or((128 * MB) as usize),
                 env,
                 rsp_headers,
-                log: Default::default(),
-                app_id: 0,
-                client_id: 0,
-                plan: SmolStr::new("cli"),
-                status: Status::Enabled,
-                debug_until: None,
                 secrets,
                 kv_stores,
-                plan_id: 0,
-                cache_mode: CacheMode::Enabled,
-                qos: Default::default(),
             };
 
             let mut headers = dotenv_injector.merge_with_dotenv_variables(
@@ -220,25 +218,18 @@ async fn main() -> anyhow::Result<()> {
             let context = Context {
                 headers,
                 engine,
-                app: Some(cli_app),
+                app: cli_app,
                 backend,
                 wasm_bytes: wasm_bytes.into(),
-                wasi_http: run.wasi_http.unwrap_or_default(),
+                wasi_http: run.wasi_http,
                 cache_backend,
                 stores_service,
                 graph_registry: CachedGraphRegistry::new(),
+                sql_backends,
             };
 
-            let http: HttpService<Context, StatsStub> = ServiceBuilder::new(context).build()?;
-            let http = http.run(HttpConfig {
-                all_interfaces: false,
-                port: run.port,
-                #[cfg(target_family = "unix")]
-                cancel: shutdown_coordinator.handle_weak(),
-                listen_fd: None,
-                backoff: 64,
-                cpu_handle: None,
-            });
+            let http: HttpService = ServiceBuilder::new(context).build()?;
+            let http = http.run(run.port);
             #[cfg(target_family = "unix")]
             let mut terminate =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -247,17 +238,9 @@ async fn main() -> anyhow::Result<()> {
             let mut terminate = tokio::signal::windows::ctrl_close()?;
 
             tokio::select! {
-                res = http => {
-                    res?
-                },
-                _ = tokio::signal::ctrl_c() => {
-                    #[cfg(target_family = "unix")]
-                    shutdown_coordinator.shutdown().await
-                }
-                _ = terminate.recv() => {
-                    #[cfg(target_family = "unix")]
-                    shutdown_coordinator.shutdown().await
-                }
+                res = http => res?,
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
             }
         }
     };

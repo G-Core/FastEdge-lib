@@ -1,5 +1,4 @@
-use runtime::SecretValue;
-use runtime::app::SecretOption;
+use crate::app::{SecretOption, SecretValue};
 use secret::SecretStrategy;
 use smol_str::SmolStr;
 use std::collections::{BTreeMap, HashMap};

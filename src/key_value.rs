@@ -1,7 +1,7 @@
+use crate::app::KvStoreOption;
 use crate::stores_service::{ServiceError, StoresService, unb64};
 use key_value_store::{Error, Store, StoreManager, Value};
 use key_value_store::{ReadStats, RedisStore};
-use runtime::app::KvStoreOption;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -131,11 +131,8 @@ mod tests {
 
     fn make_kv_option(name: &str, param: &str) -> KvStoreOption {
         KvStoreOption {
-            param: SmolStr::new(param),
             name: SmolStr::new(name),
-            prefix: Default::default(),
-            cache_size: 1000,
-            cache_ttl: 60,
+            param: SmolStr::new(param),
         }
     }
 

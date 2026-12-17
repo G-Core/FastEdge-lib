@@ -1,4 +1,3 @@
-use serde::Serialize;
 use std::sync::Arc;
 
 use http_backend::stats::ExtRequestStats;
@@ -14,10 +13,6 @@ pub enum CdnPhase {
     ResponseHeaders = 3,
     ResponseBody = 4,
     Log = 5,
-}
-
-pub trait StatsWriter<T: Serialize> {
-    fn write_stats(&self, stat: T);
 }
 
 pub struct StatsTimer {

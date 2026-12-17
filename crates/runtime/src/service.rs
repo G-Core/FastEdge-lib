@@ -10,10 +10,7 @@ pub trait Service: Sized + Send + Sync {
     fn new(engine: WasmEngine<Self::State>, context: Self::Context) -> anyhow::Result<Self>;
 
     /// Run the service.
-    fn run(
-        self,
-        config: Self::Config,
-    ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send;
+    fn run(self, config: Self::Config) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// Make changes to the ExecutionContext using the given Builder.
     fn configure_engine(_builder: &mut WasmEngineBuilder<Self::State>) -> anyhow::Result<()> {

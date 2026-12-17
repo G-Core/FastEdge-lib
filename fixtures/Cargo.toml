@@ -1,0 +1,17 @@
+# Guest apps for the request tests of fastedge-run (`src/guest_tests.rs`). Their own workspace:
+# they build for wasm32-wasip2 and are not part of the fastedge-lib build. See README.md.
+[workspace]
+members = ["http-handler-app", "wasi-http-app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/*"]
+exclude = ["fixtures"]
 resolver = "2"
 
 [workspace.package]
@@ -48,6 +49,7 @@ authors.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27"
+tokio = { workspace = true, features = ["test-util"] }
 
 [dependencies]
 anyhow = { workspace = true }
@@ -55,24 +57,30 @@ hyper = { workspace = true }
 http = { workspace = true }
 tokio = { workspace = true }
 wasmtime = { workspace = true }
+wasmtime-wasi = { workspace = true }
+wasmtime-wasi-nn = { workspace = true }
+wasmtime-wasi-http = { workspace = true }
 smol_str = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
 clap = { version = "4.6", features = ["derive"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 runtime = { path = "crates/runtime", default-features = false }
-http-service = { path = "crates/http-service" }
+reactor = { path = "crates/reactor" }
 http-backend = { path = "crates/http-backend" }
 utils = { path = "crates/utils" }
 secret = { path = "crates/secret" }
 key-value-store = { path = "crates/key-value-store" }
 cache = { path = "crates/cache" }
+db = { path = "crates/db" }
 hyper-tls = "0.6"
 hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "tokio"] }
 http-body-util = "0.1"
 serde_json = "1.0"
 base64 = "0.22"
+bytes = "1.11"
 bytesize = { workspace = true }
-
-[target.'cfg(target_family = "unix")'.dependencies]
-shellflip = "2.1.2"
+tokio-postgres = "0.7"
+postgres-native-tls = "0.5"
+native-tls = "0.2"
+futures-util = { version = "0.3", default-features = false }

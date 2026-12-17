@@ -12,14 +12,11 @@ http = {workspace = true}
 anyhow = {workspace = true}
 tracing = {workspace = true}
 hyper = { workspace = true }
-tokio = { workspace = true }
 hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "tokio"] }
 http-body-util = "0.1"
-pin-project = "1.1"
-tower-service = "0.3"
 smol_str = {workspace = true}
 
 [dev-dependencies]
+tokio = { workspace = true }
 claims = "0.8"
-tracing-test = "0.2"
 mock-http-connector = { git = "https://github.com/nmoutschen/mock-http-connector.git", branch = "hyper-1.0", default-features = false, features = ["hyper_1"]}
