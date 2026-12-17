@@ -1,3 +1,37 @@
+## [0.24.1] - 2026-12-17
+
+### 🚀 Features
+
+- *(db)* Gcore:db host — SQL and KV interfaces, Postgres backend (FastEdge #663)
+- *(db)* Native PostgreSQL backend for gcore:db/sql (FastEdge #691)
+- *(fastedge-run)* Take the app interface from its exports, --wasi-http optional
+- *(fastedge-run)* PostgreSQL backend for gcore:db/sql, --dbs NAME=URL
+
+### 🐛 Bug Fixes
+
+- *(fastedge-run)* Enforce --max-duration on apps that never yield
+- *(fastedge-run)* Link gcore:db in the CLI service
+- *(fastedge-run)* Refuse transaction control behind comments, count returned rows
+
+### 📚 Documentation
+
+- *(fastedge-run)* --max-duration is a deadline from the start of the request
+
+### 🚜 Refactor
+
+- Move http-service out of fastedge-lib, give fastedge-run its own service
+- *(fastedge-run)* Separate executors for http-handler and wasi-http
+- Split http-backend into the shared interface and the FastEdge implementation
+- Move telemetry seams and the outbound-request log out of fastedge-lib
+- Move the app config and embedder context traits out of fastedge-lib
+
+### 🧪 Testing
+
+- *(fastedge-run)* Run guest requests through the CLI service on both interfaces
+
+### ⚙️ Miscellaneous Tasks
+
+- *(wit)* Sync subtree with FastEdge-wit main (ed7b72b), drop gcore:db kv
 ## [0.24.0] - 2026-12-17
 
 ### 🚀 Features
@@ -12,6 +46,10 @@
 - *(proxywasm)* Lenient qos of any type, high threshold below 100, hits per callback
 - *(runtime)* Refund host I/O from the expired epoch deadline, not the current epoch
 - *(http-backend)* Reject scoped IPv6 hosts, canonicalize backend host match
+
+### ⚙️ Miscellaneous Tasks
+
+- Release
 ## [0.23.0] - 2026-11-19
 
 ### 🚀 Features
