@@ -1,3 +1,17 @@
+## [0.24.0] - 2026-12-17
+
+### 🚀 Features
+
+- *(secret)* Secret slots in fastedge-run
+- *(proxywasm)* Per-app QoS tiers from App::qos, per-tier CPU-busy gates
+
+### 🐛 Bug Fixes
+
+- *(wasi-nn-candle)* Bump candle to 0.11.1 to pull zip >= 9
+- *(deps)* Bump wasmtime fork to 48.0.10 and rustls to 0.23.46 in Cargo.lock
+- *(proxywasm)* Lenient qos of any type, high threshold below 100, hits per callback
+- *(runtime)* Refund host I/O from the expired epoch deadline, not the current epoch
+- *(http-backend)* Reject scoped IPv6 hosts, canonicalize backend host match
 ## [0.23.0] - 2026-11-19
 
 ### 🚀 Features
@@ -19,6 +33,10 @@
 ### 📚 Documentation
 
 - *(cli)* Why the stores service opt-in is an environment variable
+
+### ⚙️ Miscellaneous Tasks
+
+- Release
 ## [0.22.0] - 2026-10-21
 
 ### 🚀 Features
