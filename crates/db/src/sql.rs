@@ -320,7 +320,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn session_is_per_binding_and_kept_across_calls() {
-        let mut db = DbImpl::new(Arc::new(Remember), Arc::new(crate::kv::NoKvBackend), None);
+        let mut db = DbImpl::new(Arc::new(Remember), None);
         let previous = |r: QueryResult| match r
             .rows
             .into_iter()
@@ -347,7 +347,7 @@ pub(crate) mod tests {
         );
 
         // A new request (store) starts with empty sessions.
-        let mut next = DbImpl::new(Arc::new(Remember), Arc::new(crate::kv::NoKvBackend), None);
+        let mut next = DbImpl::new(Arc::new(Remember), None);
         let a = next.open("a".into()).await.unwrap();
         assert_eq!(
             previous(next.query(a, "x".into(), vec![]).await.unwrap()),
@@ -358,11 +358,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn open_limit_and_epoch_credit() {
         let counter = Arc::new(AtomicU64::new(0));
-        let mut db = DbImpl::new(
-            Arc::new(Echo),
-            Arc::new(crate::kv::NoKvBackend),
-            Some(counter.clone()),
-        );
+        let mut db = DbImpl::new(Arc::new(Echo), Some(counter.clone()));
 
         assert!(matches!(
             db.open("nope".into()).await,

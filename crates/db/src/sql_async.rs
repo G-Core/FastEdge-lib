@@ -109,7 +109,7 @@ mod tests {
 
     #[tokio::test]
     async fn future_lifecycle_and_budget() {
-        let mut db = DbImpl::new(Arc::new(Echo), Arc::new(crate::kv::NoKvBackend), None);
+        let mut db = DbImpl::new(Arc::new(Echo), None);
         let mut table = ResourceTable::new();
         let mut pg = DbAsync {
             db: &mut db,

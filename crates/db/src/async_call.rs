@@ -1,4 +1,4 @@
-//! Plumbing shared by the async interfaces (`gcore:db/sql`, `gcore:db/kv`): each call runs as
+//! Plumbing shared by the async interfaces (`gcore:db/sql`): each call runs as
 //! a task; the guest polls its future.
 use crate::{DbImpl, EpochCredit};
 use std::future::Future;
@@ -16,7 +16,7 @@ pub struct DbAsync<'a> {
     pub table: &'a mut ResourceTable,
 }
 
-/// [`HasData`] marker for `sql::add_to_linker` and `kv::add_to_linker`.
+/// [`HasData`] marker for `sql::add_to_linker`.
 pub struct DbAsyncData;
 
 impl HasData for DbAsyncData {
@@ -31,12 +31,6 @@ pub(crate) trait Internal {
 impl Internal for crate::sql::Error {
     fn internal() -> Self {
         crate::sql::Error::InternalError
-    }
-}
-
-impl Internal for crate::kv::Error {
-    fn internal() -> Self {
-        crate::kv::Error::InternalError
     }
 }
 
@@ -114,7 +108,6 @@ pub(crate) fn pending<R, E>(rep: u32) -> Resource<Pending<R, E>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kv::NoKvBackend;
     use crate::sql::NoSqlBackend;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
@@ -122,11 +115,7 @@ mod tests {
 
     fn db() -> (DbImpl, Arc<AtomicU64>) {
         let counter = Arc::new(AtomicU64::new(0));
-        let db = DbImpl::new(
-            Arc::new(NoSqlBackend),
-            Arc::new(NoKvBackend),
-            Some(counter.clone()),
-        );
+        let db = DbImpl::new(Arc::new(NoSqlBackend), Some(counter.clone()));
         (db, counter)
     }
 

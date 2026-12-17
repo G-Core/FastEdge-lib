@@ -139,7 +139,6 @@ pub struct StoreBuilder {
     dictionary: Dictionary,
     cache_backend: Option<Arc<dyn cache::CacheBackend>>,
     sql_backend: Option<Arc<dyn db::sql::SqlBackend>>,
-    kv_backend: Option<Arc<dyn db::kv::KvBackend>>,
     epoch_pause_ms: Option<Arc<AtomicU64>>,
     epoch_exclude_http_wait: bool,
     max_external_duration_ms: u64,
@@ -167,7 +166,6 @@ impl StoreBuilder {
             dictionary: Default::default(),
             cache_backend: None,
             sql_backend: None,
-            kv_backend: None,
             epoch_pause_ms: None,
             epoch_exclude_http_wait: false,
             max_external_duration_ms: DEFAULT_MAX_EXTERNAL_DURATION_MS,
@@ -267,15 +265,6 @@ impl StoreBuilder {
     /// (see [`db::sql::SqlBackends`]). Replaces [`Self::sql_backend`].
     pub fn sql_backends(self, backends: Vec<(String, Arc<dyn db::sql::SqlBackend>)>) -> Self {
         self.sql_backend(Arc::new(db::sql::SqlBackends::new(backends)))
-    }
-
-    /// Set the `gcore:db` KV backend. If not set, every binding is unknown
-    /// (see [`db::kv::NoKvBackend`]).
-    pub fn kv_backend(self, kv_backend: Arc<dyn db::kv::KvBackend>) -> Self {
-        Self {
-            kv_backend: Some(kv_backend),
-            ..self
-        }
     }
 
     /// Provide the shared counter that host functions use to "pause" the
@@ -418,8 +407,6 @@ impl StoreBuilder {
                 db: db::DbImpl::new(
                     self.sql_backend
                         .unwrap_or_else(|| Arc::new(db::sql::NoSqlBackend)),
-                    self.kv_backend
-                        .unwrap_or_else(|| Arc::new(db::kv::NoKvBackend)),
                     self.epoch_exclude_http_wait.then(|| epoch_pause_ms.clone()),
                 ),
                 secret_store: self.secret_store,

@@ -1,6 +1,5 @@
 //! `gcore:db` host functions. Where a binding points and how calls reach it is an
-//! [`sql::SqlBackend`] / [`kv::KvBackend`] supplied by the embedder; this crate links it
-//! to the guest.
+//! [`sql::SqlBackend`] supplied by the embedder; this crate links it to the guest.
 use secret::SecretStore;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,14 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod async_call;
-pub mod kv;
-mod kv_async;
 pub mod sql;
 mod sql_async;
 
 pub use async_call::{DbAsync, DbAsyncData};
 
-/// Database calls (SQL and KV together) one request may make.
+/// Database calls one request may make.
 // ponytail: fixed cap; make it a StoreBuilder option when plans need different limits.
 pub const MAX_CALLS_PER_REQUEST: usize = 50;
 
@@ -36,7 +33,7 @@ fn connector_secret(secrets: &SecretStore, prefix: &str, name: &str) -> Result<O
 
 /// Per-request, per-binding state a backend passes from one call to the next, e.g. a replication
 /// token (Upstash's `upstash-sync-token`, Edge DB's commit sequence) so the request reads its own
-/// writes. Opaque to the host; starts empty with each request. Shared by SQL and KV.
+/// writes. Opaque to the host; starts empty with each request.
 #[derive(Clone, Default)]
 pub struct Session(Arc<Mutex<Option<String>>>);
 
@@ -56,35 +53,24 @@ impl Session {
     }
 }
 
-/// Per-store `gcore:db` host state, shared by the SQL and KV interfaces.
+/// Per-store `gcore:db` host state.
 pub struct DbImpl {
     sql: Arc<dyn sql::SqlBackend>,
-    kv: Arc<dyn kv::KvBackend>,
     // ponytail: handle rep = index into these Vecs (one entry per distinct name), freed with the store
     sql_open: Vec<String>,
-    kv_open: Vec<String>,
-    /// One per `sql_open` / `kv_open` entry.
+    /// One per `sql_open` entry.
     sql_sessions: Vec<Session>,
-    kv_sessions: Vec<Session>,
-    /// SQL and KV calls draw from the same budget.
     calls_left: usize,
     /// Time spent waiting on the database doesn't count against the epoch deadline.
     epoch_credit: Option<Arc<EpochCredit>>,
 }
 
 impl DbImpl {
-    pub fn new(
-        sql: Arc<dyn sql::SqlBackend>,
-        kv: Arc<dyn kv::KvBackend>,
-        epoch_pause_ms: Option<Arc<AtomicU64>>,
-    ) -> Self {
+    pub fn new(sql: Arc<dyn sql::SqlBackend>, epoch_pause_ms: Option<Arc<AtomicU64>>) -> Self {
         Self {
             sql,
-            kv,
             sql_open: vec![],
-            kv_open: vec![],
             sql_sessions: vec![],
-            kv_sessions: vec![],
             calls_left: MAX_CALLS_PER_REQUEST,
             epoch_credit: epoch_pause_ms.map(EpochCredit::new),
         }
